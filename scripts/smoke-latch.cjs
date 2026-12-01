@@ -2,9 +2,10 @@
 // against the REAL handler: one local beach open and one a members' beach, the voice served to a plain page in headless Chromium,
 // every body the page sends to a beach recorded. Proves: the switch runs when the holder asks (the marker, the passport, the
 // blocks named for them moved; an open room left open), and after it the word is refused and the derived latch taken; a write
-// after it goes with the derived latch; the switch back; a made key of the old three short words is weak, and asked for, three fresh words take
-// every latch; a passport stripped of its marker is refused with nothing sent; a newcomer gets three words, founded under the
-// derived latch only where the page asks. Needs Playwright (NODE_PATH as smoke:voice-gate says).
+// after it goes with the derived latch; the switch back; a made key of the old three short words is weak, and asked for, a fresh
+// key takes every latch; a passport stripped of its marker is refused with nothing sent; a newcomer gets a made key (three
+// digits and two words, David, 1 December 2026), founded under the derived latch only where the page asks. Needs Playwright
+// (NODE_PATH as smoke:voice-gate says).
 const http = require('http');
 const fs = require('fs');
 const os = require('os');
@@ -57,7 +58,7 @@ function site(req, res) {
 }
 
 const W_ADA = 'rowan-pier-swallow-plover-41', OLD_BO = 'amber-anchor-apple-12', K_KEEPER = 'keeper-key-for-the-smoke', PROJECT = 'a-shared-project-lock';
-const THREE = /^[1-9][0-9](-[a-z]{4,8}){3}$/;
+const MADE = /^[1-9][0-9]{2}-[a-z]+-[a-z]+$/;   // a key the voice makes: three digits and two words
 
 (async () => {
   const dirO = fs.mkdtempSync(path.join(os.tmpdir(), 'latch-open-')), dirG = fs.mkdtempSync(path.join(os.tmpdir(), 'latch-gated-'));
@@ -115,13 +116,13 @@ const THREE = /^[1-9][0-9](-[a-z]{4,8}){3}$/;
     r = await V('switch', { name: 'ada', back: true });
     check('it runs, 9.3 is gone, and the word is taken again', r && r.ok && (await O('GET', 'passport:ada')).body['9']['3'] === undefined && (await O('POST', 'notes:ada', { spindle: '8', content: 'x', secret: W_ADA })).status === 200, r);
 
-    console.log('\na made key of the old three short words, and three fresh ones asked for');
+    console.log('\na made key of the old three short words, and a fresh one asked for');
     answers = [OLD_BO];
     await V('wear', { name: 'bo' });
     check('a key of the old three short words is read as weak', await pg.evaluate(() => window.beachVoice.weak('bo')) === true);
     r = await V('switch', { name: 'bo', fresh: true });
     const fresh = await pg.evaluate(() => window.beachVoice.made({ field: 'passport', name: 'bo' }));
-    check('three new words, said once, and every latch on theirs', r && r.ok && r.made && fresh && THREE.test(fresh.key), { r, made: !!fresh && THREE.test(fresh.key) });
+    check('a fresh key, three digits and two words, said once, and every latch on it', r && r.ok && r.made && fresh && MADE.test(fresh.key), { r, made: !!fresh && MADE.test(fresh.key) });
     if (fresh) {
       const L_new = await S.latch(fresh.key, 'bo');
       check('the old key is refused at passport:bo and notes:bo, the new derived latch taken', (await O('POST', 'notes:bo', { spindle: '1', content: 'x', secret: OLD_BO })).status === 403 && (await O('POST', 'notes:bo', { spindle: '1', content: 'y', secret: L_new })).status === 200);
@@ -144,7 +145,7 @@ const THREE = /^[1-9][0-9](-[a-z]{4,8}){3}$/;
     r = await V('join', { invite: inv1.invite, name: 'cy', derived: true });
     const madeCy = await pg.evaluate(() => window.beachVoice.made({ field: 'passport', name: 'cy' }));
     const foundCy = sent.slice(n).find((b) => b.block === 'passport:cy' && b.new_lock);
-    check('a newcomer the page asks to be born switched gets three words, founded under the derived latch, the marker in the same write', r && r.ok && madeCy && THREE.test(madeCy.key) && foundCy && foundCy.new_lock === await S.latch(madeCy.key, 'cy') && /^latch: derived/.test(foundCy.content['9']['3']), { r, made: madeCy && THREE.test(madeCy.key) });
+    check('a newcomer the page asks to be born switched gets a made key, founded under the derived latch, the marker in the same write', r && r.ok && madeCy && MADE.test(madeCy.key) && foundCy && foundCy.new_lock === await S.latch(madeCy.key, 'cy') && /^latch: derived/.test(foundCy.content['9']['3']), { r, made: madeCy && MADE.test(madeCy.key) });
     check("…and the newcomer's word was never sent", !sent.slice(n).some((b) => madeCy && (b.secret === madeCy.key || b.new_lock === madeCy.key)));
     answers = [K_KEEPER];
     const inv2 = await V('invite', { name: 'keeper', for: 'dee' });
@@ -152,7 +153,7 @@ const THREE = /^[1-9][0-9](-[a-z]{4,8}){3}$/;
     r = await V('join', { invite: inv2.invite, name: 'dee' });
     const madeDee = await pg.evaluate(() => window.beachVoice.made({ field: 'passport', name: 'dee' }));
     const foundDee = sent.slice(n).find((b) => b.block === 'passport:dee' && b.new_lock);
-    check('a newcomer not asked to switch gets three words too, founded under the word as before', r && r.ok && madeDee && THREE.test(madeDee.key) && foundDee && foundDee.new_lock === madeDee.key, { r });
+    check('a newcomer not asked to switch gets a made key too, founded under the word as before', r && r.ok && madeDee && MADE.test(madeDee.key) && foundDee && foundDee.new_lock === madeDee.key, { r });
   } catch (e) {
     pass = false; console.error('  ✗ ' + ((e && e.stack) || e));
   } finally {

@@ -1,6 +1,7 @@
 /* words.js — the 4,096 plain words a key made by the voice is drawn from (bsp-mcp proposals/2026-11-05-the-derived-latch.md
- * §7; ways:key 6): two digits, then three of these (David, 9 November 2026), make about 42.5 bits. 4,096 is 2^12, so a word drawn
- * as a 32-bit random number modulo 4,096 favours none.
+ * §7; ways:key 6): three digits, then two of these (David, 1 December 2026, so a person can memorise their key), make about 33.8
+ * bits; two digits and three of these, made from 9 November until then, made about 42.5. 4,096 is 2^12, so a word drawn as a
+ * 32-bit random number modulo 4,096 favours none.
  *
  * A first list, from Webster's Second International (1934, public domain; /usr/share/dict/web2 and web2a): words of four to
  * eight letters, a-z only, standing in at least four of the dictionary's compound phrases (a stand-in for how common a word

@@ -23,6 +23,12 @@
  *   beachVoice.made({ field, name })            the name and key made here, handed back once to be said at the
  *                                               end (a show's last slide), then forgotten; null where none was
  *   beachVoice.known(name)                      what the beach has under a name: 'passport', 'blocks' or ''
+ *   beachVoice.claim({ name, line })            the name made the person's own on the beach (1 Dec 2026): passport:<name>,
+ *                                               the claim on a name, founded in ONE write, its opening line op.line, locked to
+ *                                               the key this device keeps for the name (the one made for it, where the voice
+ *                                               made one) and never asked for: { ok, name, passport }, or { ok: false, code:
+ *                                               'claimed' } where a passport stands, { ok: false, needKey: true } where this
+ *                                               device keeps no key for the name
  *
  * A MEMBERS' BEACH (README, "The members' gate"; bsp-mcp docs/protocol-pscale-beach-v2.md 2.8) answers a
  * stranger 401 members_only for everything but what its keepers mark beyond. A member proves their passport
@@ -608,14 +614,18 @@
     'pepper pier pine plover plum pond poppy prism quartz rain raven reed reef ridge river robin rose rowan saffron sage sail ' +
     'salt sand shell shore silver sky slate snow sorrel south spark spray spruce star stone storm stream summit swallow swan ' +
     'tern thistle thorn tide timber topaz tower trail tulip valley velvet violet wave west wharf willow wind winter wren yarrow').split(' ');
-  /* A KEY MADE HERE IS THREE WORDS (the derived latch, §7; ways:key 6), three by David's decision of 9 November 2026, since
-   * no person remembers five. Two digits first, so a phone's capital lands on a digit, then three of the 4,096 plain words
-   * of words.js, beside this script and loaded only when a key is made: about 42.5 bits, 36 from the words and 6.5 from the
-   * digits. Its strength is the long list, the device that remembers the words for its holder, and the derived latch that
-   * keeps the words off every beach once the holder switches. What three words cannot do is said plainly: whoever holds a
-   * copy of a beach's store and weeks of computing can guess one particular person's key. The short words above made keys
-   * until #109 (29 bits, the words first and the digits last); a key of that shape is still read as the made key it is
-   * (weak), and its holder may ask for fresh words (switch, fresh). */
+  /* A KEY MADE HERE IS THREE DIGITS AND TWO WORDS (the derived latch, §7; ways:key 6), by David's decision of 1 December
+   * 2026 ('2 words and 3 digits … because then the person can memorize them'), after a friend typed his name at Ghost
+   * Racer's finish and was shown his key once, in one small line. The digits first, 100 to 999, so a phone's automatic
+   * capital lands on a digit, then two of the 4,096 plain words of words.js, beside this script and loaded only when a key
+   * is made, each word as likely as any other: 472-amber-otter. That is about 33.8 bits, 24 from the words and 9.8 from the
+   * digits, where the two digits and three words made by his decision of 9 November 2026 gave about 42.5. Fewer, said
+   * plainly: whoever holds a copy of a beach's store can guess one particular person's key with some four hundred times
+   * less computing than three words asked, and that is the price of a key a person can carry in their head. Its strength
+   * is still the long list, the device that remembers the key for its holder, and the derived latch that keeps the words
+   * off every beach once the holder switches. A key made in either older shape stays good as it was given. The short
+   * words above made keys until #109 (29 bits, the words first and the digits last); a key of that shape is still read as
+   * the made key it is (weak), and its holder may ask for a fresh one (switch, fresh). */
   var LONG = null;
   function words() {
     if (window.beachWords) return Promise.resolve(window.beachWords);
@@ -629,8 +639,8 @@
   }
   function makeKey() {
     return words().then(function (W) {
-      var a = new Uint32Array(4); crypto.getRandomValues(a);   // 4,096 divides 2^32: no word is likelier than another
-      return [String(10 + a[0] % 90)].concat([1, 2, 3].map(function (i) { return W[a[i] % 4096]; })).join('-');
+      var a = new Uint32Array(3); crypto.getRandomValues(a);   // 4,096 divides 2^32: no word is likelier than another
+      return [String(100 + a[0] % 900), W[a[1] % 4096], W[a[2] % 4096]].join('-');
     });
   }
   function weak(key) { var m = /^([a-z]+)-([a-z]+)-([a-z]+)-([1-9][0-9])$/.exec(String(key || '')); return !!m && [m[1], m[2], m[3]].every(function (w) { return WORDS.indexOf(w) >= 0; }); }
@@ -700,6 +710,29 @@
     if (!k) return null;
     keepKey('made-key:' + block, null);
     return kept('next-latch:' + block) === k ? { name: name, key: k } : null;
+  }
+  /* A NAME MADE ONE'S OWN (David, 1 December 2026): a name kept under a key made for it is no one's yet, for passport:<name>
+   * is the claim on a name (the handler's handle_bound rule), so the claim is one tap: op.name (else the name this device
+   * signs with) founded a passport, its opening line op.line (else '<name> — on the beach since <d Month yyyy>.'), locked
+   * to the key this device keeps for any of the name's blocks (the one made for it, where the voice made one), in ONE
+   * write sent as every write here is sent (the derived latch, the members' gate). Never a question: { ok: false, code:
+   * 'claimed' } where the passport stands already, { ok: false, needKey: true } where this device keeps no key for the
+   * name. Resolves { ok, name, passport }, the key kept for the passport, the name the one this device signs with. */
+  function claim(op) {
+    op = op || {};
+    var name = nameFor(op); if (!name) return Promise.resolve(NEED);
+    var block = 'passport:' + name, key = keyFor(block, name);
+    var line = String(op.line || '').trim().slice(0, 2000) || name + ' — on the beach since ' + new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) + '.';
+    return read(block, 0).then(function (p) {
+      if (p) return { ok: false, code: 'claimed', name: name, error: name + ' is someone’s on this beach already: ' + block + ' stands.' };
+      if (!key) return { ok: false, needKey: true, name: name, error: name + '’s key is not on this device, so ' + name + ' cannot be claimed from here.' };
+      return post({ block: block, content: { _: line }, new_lock: key }).then(function (w) {
+        if (!w.ok) return w;
+        put(NAME, name);
+        if (INDEX) INDEX.then(function (ix) { ix.set[block] = 1; ix.blocks.push(block); }, function () {});   // known() says so at once
+        return keepKey('next-latch:' + block, key).then(function () { return { ok: true, name: name, passport: block }; });
+      });
+    }).catch(failed);
   }
 
   // ── the seal through the voice (coloured stigmergy, step 4; the design's §4.1 and §4.2) ──
@@ -898,8 +931,8 @@
    * latch derived from it, so no beach is sent the word again — the marker at passport:<name> 9.3 first, then the
    * passport, then every block named for the name, each probed with no key so an open block is never latched (latch.js
    * switchTo). The word is the one held or kept for the name, else asked for. op.back runs it the other way; op.fresh
-   * makes three new words first and moves every latch onto theirs, the new halves published in the same act, the new key
-   * kept and said once by made({ field: 'passport', name }). Resolves { ok, name, swept, moved, open, refused, made? } */
+   * makes a fresh key first, as enter makes one, and moves every latch onto it, the new halves published in the same act,
+   * the new key kept and said once by made({ field: 'passport', name }). Resolves { ok, name, swept, moved, open, refused, made? } */
   function switchLatch(op) {
     op = op || {};
     var name = nameFor(op); if (!name) return Promise.resolve(NEED);
@@ -1043,7 +1076,7 @@
   function waits(fn) { return function () { var a = arguments; return ready().then(function () { return fn.apply(null, a); }); }; }
   window.beachVoice = {
     say: waits(say), keep: waits(keep), ask: ask, drop: waits(drop),
-    propose: propose, enter: waits(enter), made: made, known: known,
+    propose: propose, enter: waits(enter), made: made, known: known, claim: waits(claim),
     prove: waits(prove), pass: pass, leave: leave,
     invite: waits(invite), invited: invited, join: waits(join),
     seal: waits(sealAct), open: waits(open), grey: grey, colours: waits(colours), wear: waits(wear),

@@ -5,8 +5,10 @@
 // its board line, pool:wire the room); a result is kept at the day's address, the proof in the room and the
 // line in the player's own mirror naming its slot; the board is folded from three players' mirrors, through
 // a fold (/api/mirrors) and straight from the beach, a proof that fails the page's verify dropped; a newcomer
-// with no name keeps a result in one tap, named and keyed by the voice, and the key is said once; the room,
-// presence and the wave read; the two ready-made elements draw and leave a line.
+// with no name keeps a result in one tap, named and keyed by the voice (three digits and two words), and the key is
+// said once; the room, presence and the wave read; the two ready-made elements draw and leave a line; and the third,
+// <beach-claim>, says a key made at the keep once, with a Copy button and the words to keep it (made() going quiet
+// while it stands), and founds the name's passport in one tap where it has none (David, 1 December 2026).
 //
 // Runs offline in headless Chromium (Playwright). CommonJS (.cjs), as this package is ESM:
 //   NODE_PATH=$(npm root -g) npm run smoke:game
@@ -32,19 +34,21 @@ const check = (label, ok, detail) => {
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 // a game's page, as a maker's would be: the two tags and nothing else of the beach's; with ?fold the plug
-// reads the family through a fold, as it does on happyseaurchin.com, else straight from the beach
-const page = (fold) => `<!doctype html><html><head><meta charset="utf-8"><title>a game</title></head>
+// reads the family through a fold, as it does on happyseaurchin.com, else straight from the beach; with ?claim
+// it carries the third element, <beach-claim>, its passport pages at a template
+const page = (fold, claim) => `<!doctype html><html><head><meta charset="utf-8"><title>a game</title></head>
 <body><h1>Wire</h1>
 <script src="http://127.0.0.1:${SITE}/button/voice.js" data-beach="http://127.0.0.1:${BEACH}"></script>
 <script src="http://127.0.0.1:${SITE}/button/game.js" data-game="wire" data-beach="http://127.0.0.1:${BEACH}"${fold ? ` data-fold="http://127.0.0.1:${SITE}/api/mirrors"` : ''}></script>
 <script>window.okOnly = function (p) { return p.proof.indexOf('bad') < 0; };</script>
 <beach-board n="3" verify="okOnly"></beach-board>
 <beach-room n="3"></beach-room>
+${claim ? '<beach-claim passport="https://example.org/passport/{name}"></beach-claim>' : ''}
 </body></html>`;
 let folds = 0;
 function site(req, res) {
   const url = new URL(req.url, 'http://x');
-  if (url.pathname === '/__test/page.html') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(page(url.searchParams.has('fold'))); }
+  if (url.pathname === '/__test/page.html') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(page(url.searchParams.has('fold'), url.searchParams.has('claim'))); }
   if (url.pathname === '/api/mirrors') {
     // the fold, as mirrors.js answers it: every mirror of the family, with when each was born and touched
     folds++;
@@ -74,7 +78,7 @@ function seed() {
   // the game, founded as the recipe says, under its maker's key
   BLOCKS['spine:wire'] = nested('SPINE — wire, one wire a day on the beach\'s clock: the day\'s address draws it.', 10);
   BLOCKS['function:wire'] = {
-    _: 'THE LAW of wire — trace the wire without touching the walls.',
+    _: 'THE LAW of wire — Wire: trace the wire without touching the walls.',
     1: 'mode: game',
     2: 'briefing: Touch your dot at START and drag it to FINISH. Don\'t touch the walls. The clock starts when you touch.',
     3: 'room: pool:wire',
@@ -152,13 +156,14 @@ const dayLine = (m) => { let n = m; '2_264145'.split('').forEach((d) => { n = n 
   const servers = [await listen(site, SITE), await listen(beach, BEACH)];
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   const errors = [], asked = [];
-  async function device(store, fold) {
+  async function device(store, fold, claim) {
     const context = await browser.newContext({ viewport: { width: 1000, height: 760 } });
     context.setDefaultTimeout(15000);
     const p = await context.newPage();
     p.on('pageerror', (e) => errors.push(e.message));
     p.on('dialog', async (d) => { asked.push(d.message()); const a = (p.__answers || []).shift(); if (a == null) await d.dismiss(); else await d.accept(a); });
-    await p.goto(`http://localhost:${SITE}/__test/page.html${fold ? '?fold' : ''}`);
+    const q = [fold && 'fold', claim && 'claim'].filter(Boolean).join('&');
+    await p.goto(`http://localhost:${SITE}/__test/page.html${q ? '?' + q : ''}`);
     if (store) { await p.evaluate((s) => Object.entries(s).forEach(([k, v]) => localStorage.setItem(k, v)), store); await p.reload(); }
     await sleep(600);
     return { context, p };
@@ -169,7 +174,7 @@ const dayLine = (m) => { let n = m; '2_264145'.split('').forEach((d) => { n = n 
   let { context, p } = await device(null, true);
   check('the plug names the game, the beach and the fold from its tag', await p.evaluate(() => [beachGame.game, beachGame.beach, beachGame.fold].join(' ')) === `wire http://127.0.0.1:${BEACH} http://127.0.0.1:${SITE}/api/mirrors`);
   let r = await p.evaluate(() => beachGame.law());
-  check('the law is read from function:wire: its board word, order and best per player, its room, its page', r.ok !== false && r.board.word === 'FINISHED' && r.board.lowest && r.board.best && r.room === 'pool:wire' && r.page === 'https://example.org/wire.html' && r.mode === 'game' && /START/.test(r.briefing), r);
+  check('the law is read from function:wire: its board word, order and best per player, its room, its page, its title', r.ok !== false && r.board.word === 'FINISHED' && r.board.lowest && r.board.best && r.room === 'pool:wire' && r.page === 'https://example.org/wire.html' && r.mode === 'game' && /START/.test(r.briefing) && r.title === 'Wire', r);
   check('today is the beach\'s day, from the clock the beach stamps on every reply: the first eight digits, then 00', (await p.evaluate(() => beachGame.today())) === DAY);
   check('…and a date asked for gives its own day', (await p.evaluate(() => beachGame.today(new Date('2026-10-21T12:00:00Z')))) === '2026413700');
 
@@ -240,7 +245,8 @@ const dayLine = (m) => { let n = m; '2_264145'.split('').forEach((d) => { n = n 
   asked.length = 0;
   r = await fresh.p.evaluate(() => beachGame.result({ line: 'FINISHED 3.10s', proof: 'gw1.new' }));
   const born = r.name, key = BLOCKS['wire:' + born] && LOCKS['wire:' + born];
-  check('a device that knows no name keeps a result as a starling and four digits, its mirror founded under a key made here, asking nothing', r.ok && r.said && r.made && r.born && /^starling-\d{4}$/.test(born) && /^[a-z]+-[a-z]+-[a-z]+-\d\d$/.test(key || '') && asked.length === 0, { r, key });
+  const listed = await fresh.p.evaluate((k) => String(k).split('-').slice(1).every((w) => (window.beachWords || []).indexOf(w) >= 0), key);
+  check('a device that knows no name keeps a result as a starling and four digits, its mirror founded under a key made here — three digits and two words of the list — asking nothing', r.ok && r.said && r.made && r.born && /^starling-\d{4}$/.test(born) && /^[1-9][0-9]{2}-[a-z]+-[a-z]+$/.test(key || '') && listed && asked.length === 0, { r, key, listed });
   check('…the line at the day\'s digits naming the proof in the room', dayLine(BLOCKS['wire:' + born]) === 'FINISHED 3.10s · proof pool:wire 8' && room['8']['1'] === born + ', a visitor', { line: dayLine(BLOCKS['wire:' + born]) });
   let made = await fresh.p.evaluate(() => beachGame.made());
   check('made hands the page the name and the key once, to be said at the end', made && made.name === born && made.key === key, made);
@@ -251,6 +257,61 @@ const dayLine = (m) => { let n = m; '2_264145'.split('').forEach((d) => { n = n 
   check('a typed name that is on the beach is a claim: the browser asks its key, and without it the line never lands in tester\'s mirror', !r.ok && r.quiet && asked.length === 1 && dayLine(BLOCKS['wire:tester']) === 'FINISHED 2.01s · proof pool:wire 3', { r, asked: asked.length });
   check('…though the run stands in the open room as a visitor\'s, as Ghost Wire keeps one', room['9'] && room['9']['1'] === 'tester, a visitor' && room['9']['7'] === 'gw1.again', room['9']);
   await fresh.context.close();
+
+  console.log('\nthe claim at the keep: <beach-claim> says the key once, and offers the name its passport');
+  BLOCKS['pool:wire'] = { _: 'The room of wire: runs and notes.' };   // the mock room holds nine; this section starts it afresh
+  const claimer = await device(null, false, true);
+  await claimer.context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: `http://localhost:${SITE}` });
+  asked.length = 0;
+  await claimer.p.evaluate(() => { window.__kept = []; document.addEventListener('beachgame:kept', (e) => __kept.push(e.detail)); });
+  check('<beach-claim> draws nothing before a result is kept', (await claimer.p.evaluate(() => document.querySelector('beach-claim').childNodes.length)) === 0);
+  const moha = 'Moha msk';
+  r = await claimer.p.evaluate((n) => beachGame.result({ line: 'FINISHED 2.90s', proof: 'gw1.moha', name: n }), moha);
+  const mohaKey = LOCKS['wire:' + moha];
+  check('a name typed at the finish and new to the beach is kept under a key the voice made, and the page hears beachgame:kept', r.ok && r.said && r.made && r.name === moha && /^[1-9][0-9]{2}-[a-z]+-[a-z]+$/.test(mohaKey || '') &&
+    JSON.stringify(await claimer.p.evaluate(() => __kept)) === JSON.stringify([{ name: moha, made: true, game: 'wire' }]) && asked.length === 0, { r, mohaKey });
+  await claimer.p.waitForSelector('beach-claim .offer button');
+  let shown = await claimer.p.evaluate(() => {
+    const c = document.querySelector('beach-claim'), q = (s) => c.querySelector(s), t = (s) => q(s) && q(s).textContent;
+    return { line: t('.line'), who: t('.line .who'), key: t('.line .key'), keys: c.querySelectorAll('.key').length, copy: t('button.copy'), note: t('.note'), offer: t('.offer button'),
+      font: q('.line') && getComputedStyle(q('.line')).fontFamily, select: q('.key') && getComputedStyle(q('.key')).userSelect };
+  });
+  check('<beach-claim> shows the name and the key in one large monospace line, the key selectable whole, with a Copy button', shown.line === moha + ' ' + mohaKey && shown.who === moha && shown.key === mohaKey && shown.keys === 1 && shown.copy === 'Copy' && /monospace/.test(shown.font) && shown.select === 'all', shown);
+  check('…and the words to keep it', shown.note === 'This is the only time this key is shown. Copy it or take a screenshot, and keep it somewhere safe: a note on your phone will do. With it you play as Moha msk on another phone, or with your own AI.', shown.note);
+  check('…and offers the name its passport', shown.offer === 'Make Moha msk yours on the beach', shown.offer);
+  check('made() is null while <beach-claim> is on the page, for the element says the key', (await claimer.p.evaluate(() => beachGame.made())) === null);
+  await claimer.p.click('beach-claim button.copy');
+  await claimer.p.waitForFunction(() => document.querySelector('beach-claim button.copy').textContent !== 'Copy');
+  check('Copy puts the key on the clipboard, and says Copied', (await claimer.p.textContent('beach-claim button.copy')) === 'Copied' && (await claimer.p.evaluate(() => navigator.clipboard.readText())) === mohaKey);
+  await claimer.p.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true }); getSelection().removeAllRanges(); });
+  await claimer.p.waitForFunction(() => document.querySelector('beach-claim button.copy').textContent === 'Copy');
+  await claimer.p.click('beach-claim button.copy');
+  const fallback = await claimer.p.evaluate(() => ({ said: document.querySelector('beach-claim button.copy').textContent, selected: String(getSelection()) }));
+  check('…and where there is no clipboard, it selects the key and says so', fallback.selected === mohaKey && /^(Copied|Selected)$/.test(fallback.said), fallback);
+  const claimWrites = writes('passport:' + moha).length;
+  await claimer.p.click('beach-claim .offer button');
+  await claimer.p.waitForSelector('beach-claim .claimed');
+  const mohaPassport = BLOCKS['passport:' + moha];
+  check('one tap founds passport:Moha msk in one write, locked to the key made for the name, asking nothing', !!mohaPassport && LOCKS['passport:' + moha] === mohaKey && writes('passport:' + moha).length === claimWrites + 1 && asked.length === 0, mohaPassport);
+  check('…its line saying since the beach\'s day, and the game by the law\'s title', mohaPassport && mohaPassport._ === 'Moha msk — on the beach since 26 October 2026, first met playing Wire.', mohaPassport && mohaPassport._);
+  const done = await claimer.p.evaluate(() => { const c = document.querySelector('beach-claim .claimed'); return { text: c.textContent, href: c.querySelector('a') && c.querySelector('a').getAttribute('href'), offers: document.querySelectorAll('beach-claim .offer').length, key: document.querySelector('beach-claim .key').textContent }; });
+  check('…and says the name is theirs, linking the passport page from the template, the name encoded, the key still shown', done.text === 'Moha msk is yours on the beach. See your passport' && done.href === 'https://example.org/passport/Moha%20msk' && done.offers === 0 && done.key === mohaKey, done);
+  // the element asks the voice what the beach has under the name; once that is answered here, it has been answered there
+  const settled = (pg, n) => pg.evaluate((h) => beachVoice.known(h).then(() => new Promise((ok) => setTimeout(ok, 100))), n);
+  r = await claimer.p.evaluate(() => beachGame.result({ line: 'FINISHED 2.50s', proof: 'gw1.moha2' }));
+  await settled(claimer.p, moha);
+  shown = await claimer.p.evaluate(() => ({ keys: document.querySelectorAll('beach-claim .key').length, offers: document.querySelectorAll('beach-claim .offer').length, kept: __kept[__kept.length - 1] }));
+  check('a later keep under the name is told as not made: the key is not shown again, and a name with a passport is offered nothing', r.ok && r.said && r.name === moha && !r.made && shown.keys === 1 && shown.offers === 0 && shown.kept.made === false && shown.kept.name === moha, { r, shown });
+  r = await claimer.p.evaluate(() => beachGame.claim());
+  check('beachGame.claim() takes the name the last result went under, and refuses it once its passport stands', !r.ok && r.code === 'claimed' && r.name === moha, r);
+  r = await claimer.p.evaluate(() => beachGame.claim({ name: 'bob' }));
+  check('…and refuses a name this device keeps no key for, asking nothing and writing nothing', !r.ok && r.needKey && asked.length === 0 && !BLOCKS['passport:bob'] && writes('passport:bob').length === 0, r);
+  await claimer.context.close();
+  const holder = await device(null, false, true);
+  r = await holder.p.evaluate(() => beachGame.result({ line: 'FINISHED 3.30s', proof: 'gw1.slower', name: 'tester' }));
+  await settled(holder.p, 'tester');
+  check('a keep under a name with a passport, its key not made here, leaves <beach-claim> empty', r.ok && !r.made && (await holder.p.evaluate(() => document.querySelector('beach-claim').childNodes.length)) === 0, r);
+  await holder.context.close();
 
   console.log('\nthe law, where it stands');
   seed();

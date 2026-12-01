@@ -7,7 +7,9 @@
 // refuses a wrong key, and a name with a passport takes only the passport's key (handle_bound). A mirror is
 // founded at its family's floor (a family on the clock: ten deep, so a day's line lands under the day's
 // digits; the arcade's step 1), and a newcomer is given a name and a key in one tap (propose, enter, made,
-// known; the arcade's step 2, moved here from the premiere page). A family whose law names its colour (a line of
+// known; the arcade's step 2, moved here from the premiere page), the key three digits and two words of the list (David,
+// 1 December 2026), and the name made theirs in one more (claim: passport:<name> founded under the key this device keeps,
+// never asked for; a claimed name and a name with no key here refused, nothing written). A family whose law names its colour (a line of
 // function:<field> opening SEALED IN colour:<name>, as the connector reads it; bsp-mcp #640) is sealed in it with no
 // gray passed: a holder's say with their own copy, anyone else's as a letter, a keep's every line, through the page's
 // own text entry and through the button alike; gray: false writes open, and a law naming a colour that stands nowhere
@@ -317,7 +319,8 @@ const writes = (block) => log.filter((x) => x.method !== 'GET' && (!block || x.b
   const bornAs = r.name, bornBlock = 'reflexive-reading:' + bornAs;
   check('one tap with no name: a proposed name taken since is passed over for another, without asking', r.ok && r.born && r.made && bornAs !== proposed && /^starling-\d{4}$/.test(bornAs) && asked.length === 0, r);
   const madeKey = LOCKS[bornBlock], keptMade = await fresh.p.evaluate((b) => localStorage.getItem('beach-key:' + b), bornBlock);
-  check('…the mirror is founded under a key made here, two digits and three words (the derived latch, §7), kept where the voice looks first — wrapped, never plain', !!BLOCKS[bornBlock] && /^[1-9][0-9](-[a-z]{4,8}){3}$/.test(madeKey || '') && /^w1\./.test(keptMade || '') && !keptMade.includes(madeKey), { madeKey, keptMade });
+  const listed = await fresh.p.evaluate((k) => String(k).split('-').slice(1).every((w) => (window.beachWords || []).indexOf(w) >= 0), madeKey);
+  check('…the mirror is founded under a key made here, three digits and two words of the list (David, 1 December 2026), kept where the voice looks first — wrapped, never plain', !!BLOCKS[bornBlock] && /^[1-9][0-9]{2}-[a-z]+-[a-z]+$/.test(madeKey || '') && listed && /^w1\./.test(keptMade || '') && !keptMade.includes(madeKey), { madeKey, listed, keptMade });
   check('…with the intro the page gave, the name in a\'s place', BLOCKS[bornBlock]._ === 'MIRROR — ' + bornAs + '’s premiere of reflexive-reading, first seen today.' && (await fresh.p.evaluate(() => beachVoice.name())) === bornAs, BLOCKS[bornBlock]);
   r = await fresh.p.evaluate(() => beachVoice.say({ field: 'reflexive-reading', at: '1.1', text: 'My first answer.' }));
   check('…and the newcomer\'s answers follow, asking nothing', r.ok && asked.length === 0 && BLOCKS[bornBlock]['1']['1'] === 'My first answer.', r);
@@ -336,6 +339,24 @@ const writes = (block) => log.filter((x) => x.method !== 'GET' && (!block || x.b
   r = await fresh.p.evaluate(() => beachVoice.enter({ field: 'no-such-family', name: 'anyone' }));
   check('a family that does not stand is refused before any name is made', !r.ok && /no family called no-such-family/.test(r.error) && !Object.keys(BLOCKS).some((b) => b.endsWith(':anyone')), r);
   check('the index was read once for the whole visit', log.filter((x) => x.method === 'GET' && !x.block).length <= 1, log.filter((x) => x.method === 'GET' && !x.block).length);
+
+  console.log('\na name made one\'s own: its passport founded in one tap, under the key this device keeps');
+  asked.length = 0;
+  const testerWrites = writes('passport:tester').length;
+  r = await fresh.p.evaluate((h) => beachVoice.claim({ name: h }), bornAs);
+  const claimed = BLOCKS['passport:' + bornAs], claimWrites = writes('passport:' + bornAs);
+  check('claim founds passport:<name> in one write, locked to the key made for the name, sending no other and asking nothing', r.ok && r.name === bornAs && r.passport === 'passport:' + bornAs && claimWrites.length === 1 &&
+    claimWrites[0].body.new_lock === madeKey && !claimWrites[0].body.secret && LOCKS['passport:' + bornAs] === madeKey && asked.length === 0, { r, claimWrites });
+  check('…its opening line saying since when', !!claimed && new RegExp('^' + bornAs + ' — on the beach since \\d{1,2} [A-Z][a-z]+ \\d{4}\\.$').test(claimed._), claimed);
+  const keptPassport = await fresh.p.evaluate((b) => localStorage.getItem('beach-key:' + b), 'passport:' + bornAs);
+  check('…the key kept for the passport, wrapped, and known says the name has one, with no second read of the index', /^w1\./.test(keptPassport || '') && !keptPassport.includes(madeKey) &&
+    (await fresh.p.evaluate((h) => beachVoice.known(h), bornAs)) === 'passport' && log.filter((x) => x.method === 'GET' && !x.block).length <= 1, keptPassport);
+  r = await fresh.p.evaluate((h) => beachVoice.claim({ name: h }), bornAs);
+  check('a name whose passport stands is refused as claimed, and nothing is written', !r.ok && r.code === 'claimed' && writes('passport:' + bornAs).length === 1, r);
+  r = await fresh.p.evaluate(() => beachVoice.claim({ name: 'tester' }));
+  check('…another\'s too', !r.ok && r.code === 'claimed' && writes('passport:tester').length === testerWrites, r);
+  r = await fresh.p.evaluate(() => beachVoice.claim({ name: 'no-key-here', line: 'never written' }));
+  check('a name this device keeps no key for is refused, never asked, and nothing is written', !r.ok && r.needKey && asked.length === 0 && !BLOCKS['passport:no-key-here'] && writes('passport:no-key-here').length === 0, r);
   await fresh.context.close();
 
   console.log('\ntaken down');

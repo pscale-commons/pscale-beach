@@ -22,10 +22,24 @@
  *   beachGame.here()                              who is playing now, where presence stands; beachGame.present(on)
  *                                                 says this player is, while the page is open
  *   beachGame.wave()                              who came when: each player at the moment they first kept a result
- *   beachGame.law()                               the game's law as the plug reads it (board, room, page, briefing)
- *   beachGame.made()                              the name and key the voice made for a newcomer, handed back once
+ *   beachGame.law()                               the game's law as the plug reads it (board, room, page, briefing, title)
+ *   beachGame.made()                              the name and key the voice made for a newcomer, handed back once; null
+ *                                                 while a <beach-claim> is on the page, for the element says the key
+ *   beachGame.claim({ name, line })               the name the last kept result went under made the player's own on the
+ *                                                 beach: the voice's claim, passport:<name> founded under the key this
+ *                                                 device holds for it, its line '<name> — on the beach since <date>, first
+ *                                                 met playing <the game>.'
  *
- * and two ready-made elements for a maker who wants no code: <beach-board> and <beach-room>.
+ * and three ready-made elements for a maker who wants no code: <beach-board>, <beach-room> and <beach-claim>. Every
+ * kept result is told to the page as it lands: document hears 'beachgame:kept', its detail { name, made, game }, made
+ * true where the voice made the name's key on that keep.
+ *
+ * THE CLAIM AT THE KEEP (David, 1 December 2026: a friend typed his name at Ghost Racer's finish, was keyed by the voice,
+ * shown the key once in one small line, and founded no passport, so the name was not his). <beach-claim passport=
+ * "https://…/passport/{name}"> draws nothing until a result is kept; then, where the voice made the key on that keep, the
+ * name and the key in one large line with a Copy button and the words to keep it, the only time it is ever shown; and
+ * where the name has no passport, 'Make <name> yours on the beach', one tap founding passport:<name> under the key this
+ * device holds, the passport page linked from the template ({name} encoded) once it stands.
  *
  * THE PROOF stands in the room, as Ghost Wire keeps it ({_: the line, 1: '<name>, a visitor', 2: the
  * address, 3: when, 6: who brought them, 7: the proof, 8: which try}; function:arcade 6, game:ghost-wire 4),
@@ -136,9 +150,10 @@
   var LAW = null;
   /* the game's law, as the plug reads it: function:<game> ('mode: game' at 1), else game:<game> as Matthew's
    * Arcade keeps a law. Lines are found by their opening word wherever they stand: 'board: FINISHED, lowest
-   * first, best per player', 'room: pool:<game>', 'page: https://…', 'proof: …'. Where the law names no room
+   * first, best per player', 'room: pool:<game>', 'page: https://…', 'proof: …', 'title: …'. Where the law names no room
    * the room is pool:<game>; where it names no page, the first address in its words; where it names no board,
-   * FINISHED, lowest first, best per player. */
+   * FINISHED, lowest first, best per player; where it names no title, the one its root line gives as function:ghost-racer
+   * opens ('THE LAW of ghost-racer — Ghost Racer: …', or 'THE LAW of Ghost Race — …'), else the game's own name. */
   function parseLaw(block, name) {
     var lines = [];
     (function walk(n) {
@@ -156,8 +171,9 @@
     var urls = (lines.join(' ').match(/https?:\/\/[^\s'")\]]+/g) || []).map(function (u) { return u.replace(/[;,.]+$/, ''); });
     var page = (/^(https?:\/\/\S+)/.exec(find('page')) || [, urls[0] || ''])[1];
     var mode = find('mode') || '';
+    var head = /^\s*THE LAW of\s+(.+?)\s+—\s+(?:([A-Z0-9][^:.—]{0,39}):)?/.exec(voiceOf(block)) || [];
     return {
-      block: name, mode: mode, game: GAME, room: room, page: page,
+      block: name, mode: mode, game: GAME, room: room, page: page, title: find('title') || head[2] || head[1] || GAME,
       briefing: find('briefing') || voiceOf(block['2']) || '',
       proof: find('proof'),
       board: { line: b, word: word, lowest: !/highest first/i.test(b), best: !/last per player/i.test(b) },
@@ -202,8 +218,9 @@
   /* a run ended. The proof goes into the room first, as Ghost Wire keeps one, and the line into the player's
    * own mirror at the address, naming the proof's slot; a newcomer is named and keyed by the voice in one
    * tap (a typed name is a claim, and a name on the beach is asked its key). Where the law keeps each player's
-   * best, a line no better than the one standing leaves it, and only the room grows. Resolves { ok, name,
-   * address, slot, said, made } or { ok: false, error }. */
+   * best, a line no better than the one standing leaves it, and only the room grows. A key the voice made on this
+   * keep is taken from it here, once, and held for made() or <beach-claim>; every kept result is told to the page
+   * ('beachgame:kept'). Resolves { ok, name, address, slot, said, made } or { ok: false, error }. */
   function result(op) {
     op = op || {};
     var line = String(op.line || '').trim().slice(0, 1600), proof = op.proof == null ? '' : String(op.proof);
@@ -217,6 +234,8 @@
       return V.enter({ field: GAME, name: name || undefined, intro: op.intro }).then(function (r) {
         if (!r || !r.ok) return r || { ok: false, error: 'the voice did not answer' };
         name = r.name;
+        var pair = r.made ? V.made({ field: GAME, name: name }) : null;
+        if (pair) MADE = pair;
         var standing = r.standing ? lineAt(r.mirror, address) : '';
         var was = scoreOf(standing, L.board.word), mine = scoreOf(line, L.board.word);
         var keepLine = !L.board.best || !standing || isNaN(was) || better(mine, was, L.board.lowest);
@@ -228,14 +247,37 @@
           if (!w.ok) return { ok: false, error: 'the room ' + L.room + ' would not take the run: ' + (w.error || w.status), name: name };
           var slot = w.slot == null ? '' : String(w.slot);
           var out = { ok: true, name: name, address: address, slot: slot, room: L.room, made: !!r.made, born: !!r.born, said: false, standing: standing || '' };
-          if (!keepLine) return out;
+          if (!keepLine) return told(out);
           var text = line + (slot ? ' · proof ' + L.room + ' ' + slot : '');
           return V.say({ field: GAME, at: address, text: text, name: name }).then(function (s) {
             if (!s || !s.ok) { out.ok = false; out.error = (s && s.error) || 'the line did not land'; out.quiet = !!(s && s.quiet); return out; }
-            out.said = true; out.line = text; return out;
+            out.said = true; out.line = text; return told(out);
           });
         });
       });
+    }).catch(failed);
+  }
+  /* a result kept: the name it went under remembered for claim, and the page told */
+  var LAST = '', MADE = null;   // the name the last kept result went under; the pair the voice made, held once
+  function told(out) {
+    LAST = out.name;
+    document.dispatchEvent(new CustomEvent('beachgame:kept', { detail: { name: out.name, made: out.made, game: GAME } }));
+    return out;
+  }
+  function takeMade(name) { var m = MADE && (!name || MADE.name === name) ? MADE : null; if (m) MADE = null; return m; }
+
+  // ── the claim at the keep (David, 1 December 2026) ──
+  /* op.name, else the name the last kept result went under, else the one this device signs with, made the player's own:
+   * the voice's claim, one write founding passport:<name> under the key this device holds for the name, never asked for,
+   * its opening line op.line, else '<name> — on the beach since <the beach's day>, first met playing <the law's title>.' */
+  function claim(op) {
+    op = op || {};
+    return Promise.all([voice(), law().catch(function () { return null; })]).then(function (got) {
+      var V = got[0], L = got[1], name = clean(op.name) || LAST || V.name();
+      if (!name) return V.claim({});
+      var line = op.line || name + ' — on the beach since ' + now().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) +
+        ', first met playing ' + ((L && L.title) || GAME) + '.';
+      return V.claim({ name: name, line: line });
     }).catch(failed);
   }
 
@@ -436,7 +478,11 @@
     '.beach-board p,.beach-room p{margin:6px 0;opacity:.75;font-size:.9em}.beach-room ul{margin:0;padding:0;list-style:none}' +
     '.beach-room li{padding:6px 0;border-top:1px solid currentColor}.beach-room li .when{opacity:.6;font-size:.85em;margin-left:6px}' +
     '.beach-room form{display:grid;gap:6px;margin-top:10px}.beach-room input,.beach-room textarea{font:inherit;padding:6px 8px;border:1px solid currentColor;border-radius:6px;background:transparent;color:inherit}' +
-    '.beach-room button{font:inherit;padding:6px 12px;border:1px solid currentColor;border-radius:999px;background:transparent;color:inherit;cursor:pointer;justify-self:start}';
+    '.beach-room button,.beach-claim button{font:inherit;padding:6px 12px;border:1px solid currentColor;border-radius:999px;background:transparent;color:inherit;cursor:pointer;justify-self:start}' +
+    '.beach-claim{display:block;font:inherit;color:inherit}.beach-claim p{margin:6px 0}.beach-claim .made,.beach-claim .offer,.beach-claim .claimed{margin:10px 0}' +
+    '.beach-claim .line{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:clamp(1.05em,6vw,1.5em);line-height:1.3;overflow-wrap:anywhere}' +
+    '.beach-claim .who{opacity:.75}.beach-claim .key{font-weight:700;white-space:nowrap;user-select:all;-webkit-user-select:all}' +
+    '.beach-claim .note,.beach-claim .said{opacity:.85}.beach-claim a{color:inherit}';
   function styled() { if (document.getElementById('beach-game-style')) return; var s = document.createElement('style'); s.id = 'beach-game-style'; s.textContent = css; (document.head || document.documentElement).appendChild(s); }
   function text(tag, cls, t) { var e = document.createElement(tag); if (cls) e.className = cls; if (t != null) e.textContent = t; return e; }
   function whenWords(iso) { var d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
@@ -520,14 +566,86 @@
       return Room;
     })());
   }
+  /* <beach-claim passport="https://…/passport/{name}">: nothing until a result is kept; then the key the voice made on that
+   * keep, said this once (it stays while the page is open), and the offer to make the name the player's own where it has no
+   * passport. Every name and key goes in as text, never as markup. */
+  function keyShown(pair) {
+    var box = text('div', 'made'), line = text('p', 'line'), key = text('span', 'key', pair.key), copy = text('button', 'copy', 'Copy');
+    line.appendChild(text('span', 'who', pair.name)); line.appendChild(document.createTextNode(' ')); line.appendChild(key);
+    copy.type = 'button';
+    copy.addEventListener('click', function () {
+      function said(t) { copy.textContent = t; setTimeout(function () { copy.textContent = 'Copy'; }, 1800); }
+      function select() {   // no clipboard here: the key selected, and copied where the browser still will
+        var r = document.createRange(), s = window.getSelection(); r.selectNodeContents(key); s.removeAllRanges(); s.addRange(r);
+        var ok = false; try { ok = document.execCommand('copy'); } catch (e) {}
+        said(ok ? 'Copied' : 'Selected');
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(pair.key).then(function () { said('Copied'); }, select);
+      else select();
+    });
+    box.appendChild(line); box.appendChild(copy);
+    box.appendChild(text('p', 'note', 'This is the only time this key is shown. Copy it or take a screenshot, and keep it somewhere safe: a note on your phone will do. With it you play as ' + pair.name + ' on another phone, or with your own AI.'));
+    return box;
+  }
+  function passportPage(el, name) {
+    var t = el.getAttribute('passport');
+    if (!t) return '';
+    try { var u = new URL(t.replace(/\{name\}/g, encodeURIComponent(name)), location.href); return /^https?:$/.test(u.protocol) ? u.href : ''; } catch (e) { return ''; }
+  }
+  function offer(el, name) {
+    var box = text('div', 'offer'), go = text('button', '', 'Make ' + name + ' yours on the beach'), said = text('p', 'said', '');
+    go.type = 'button';
+    go.addEventListener('click', function () {
+      go.disabled = true; said.textContent = '';
+      claim({ name: name }).then(function (r) {
+        if (!r.ok) { said.textContent = r.error || 'That didn’t reach the beach.'; go.disabled = false; return; }
+        var p = text('p', '', name + ' is yours on the beach. '), url = passportPage(el, name);
+        if (url) { var a = text('a', '', 'See your passport'); a.href = url; p.appendChild(a); }
+        else p.appendChild(document.createTextNode('passport:' + name + ' stands at ' + ROOT + '.'));
+        box.className = 'claimed'; box.textContent = ''; box.appendChild(p);
+      });
+    });
+    box.appendChild(go); box.appendChild(said);
+    return box;
+  }
+  function drawClaim(el, d) {
+    var name = clean(d.name), turn = el.__turn = (el.__turn || 0) + 1;
+    if (!name) return;
+    var was = el.querySelector('.offer');
+    if (was) was.parentNode.removeChild(was);
+    var pair = takeMade(name);
+    if (pair) el.appendChild(keyShown(pair));
+    voice().then(function (V) { return V.known(name); }).then(function (k) {
+      if (turn === el.__turn && k !== 'passport') el.appendChild(offer(el, name));
+    }, function () {});
+  }
+  if (window.customElements && !customElements.get('beach-claim')) {
+    customElements.define('beach-claim', (function () {
+      function Claim() { return Reflect.construct(HTMLElement, [], Claim); }
+      Claim.prototype = Object.create(HTMLElement.prototype);
+      Claim.prototype.constructor = Claim;
+      Claim.prototype.connectedCallback = function () {
+        styled(); this.classList.add('beach-claim');
+        var el = this;
+        if (!el.__kept) el.__kept = function (e) { drawClaim(el, (e && e.detail) || {}); };
+        document.addEventListener('beachgame:kept', el.__kept);
+      };
+      Claim.prototype.disconnectedCallback = function () { document.removeEventListener('beachgame:kept', this.__kept); };
+      return Claim;
+    })());
+  }
 
   window.beachGame = {
     game: GAME, beach: ROOT, fold: FOLD,
     today: today, now: now,
-    result: result, top: top, room: room, note: note, here: here, present: present, wave: wave,
+    result: result, top: top, room: room, note: note, here: here, present: present, wave: wave, claim: claim,
     law: function (fresh) { return law(fresh).catch(failed); },
     name: function () { return window.beachVoice ? window.beachVoice.name() : ''; },
-    made: function () { return window.beachVoice ? window.beachVoice.made({ field: GAME }) : null; },
+    // handed back once; while a <beach-claim> is on the page it says the key, so the page's own made line goes quiet
+    made: function () {
+      if (document.querySelector('beach-claim')) return null;
+      return takeMade() || (window.beachVoice ? window.beachVoice.made({ field: GAME }) : null);
+    },
     lineAt: lineAt, linesUnder: linesUnder, scoreOf: scoreOf
   };
   // the law is read once at load, which also sets the clock from the beach's stamp, so today() answers from it
