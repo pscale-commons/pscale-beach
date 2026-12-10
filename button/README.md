@@ -196,7 +196,7 @@ await beachVoice.wear({ name });                                             // 
 
 ## The plug: a game's side of the beach
 
-The arcade's steps 4 and 5 (26 October; the maker's path at `spine:game-arcade` 1.1111114, the recipe at `ways:arcade`). A game made with an AI and kept on its maker's own page (GitHub Pages works) is a family on the beach: `spine:<game>` (its days on the clock, or its stops), its law (`function:<game>` with `mode: game`, or `game:<game>` as Matthew's Arcade keeps one), its room `pool:<game>`, and each player's results in their own mirror `<game>:<handle>` at the spine's own addresses. The board is the fold across the mirrors at one address. The maker founds the family under their own key, adds two tags, and makes three calls; nothing of theirs passes through anyone's hands.
+The arcade's steps 4 and 5 (26 October; the maker's path at `spine:game-arcade` 1.1111114, the plug in words at `ways:game-plug`, `ways:arcade` before 10 Dec 2026). A game made with an AI and kept on its maker's own page (GitHub Pages works) is a family on the beach: `spine:<game>` (its days on the clock, or its stops), its law (`function:<game>` with `mode: game`, or `game:<game>` as Matthew's Arcade keeps one), its room `pool:<game>`, and each player's results in their own mirror `<game>:<handle>` at the spine's own addresses. The board is the fold across the mirrors at one address. The maker founds the family under their own key, adds two tags, and makes three calls; nothing of theirs passes through anyone's hands.
 
 ```html
 <script src="https://beach.happyseaurchin.com/button/voice.js"></script>
