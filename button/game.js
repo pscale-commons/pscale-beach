@@ -1,5 +1,6 @@
 /* The plug — a game's side of the beach, in one script tag beside the voice (26 Oct 2026, the arcade's
- * steps 4 and 5; the maker's path at spine:game-arcade 1.1111114, the recipe at ways:arcade).
+ * steps 4 and 5; the maker's path at spine:game-arcade 1.1111114; the plug in words at ways:game-plug, ways:arcade
+ * before 10 Dec 2026).
  *
  *   <script src="https://beach.happyseaurchin.com/button/voice.js"></script>
  *   <script src="https://beach.happyseaurchin.com/button/game.js" data-game="ghost-wire"></script>
