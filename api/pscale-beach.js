@@ -1,7 +1,7 @@
 import { Redis } from '@upstash/redis';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { hasFloor, defaultIdentity, repairFloor, appendWithSupernest, appendAtNode, owedSummaries } from './floor.js';
-import { NOW_HEADER, nowHeader, renderNow } from '../lib/temporal.js';
+import { NOW_HEADER, nowHeader, renderNow, momentToAddress } from '../lib/temporal.js';
 import { refuseKeyInPayload } from '../lib/key-guard.js';
 
 // ── Pscale Beach v2 — URL surface, sibling blocks ──
@@ -164,6 +164,17 @@ function touchedKey(origin) { return `${keyNs(origin)}:touched`; }
 // before this stamp existed simply has none, which is honest (bsp-mcp
 // proposals/2026-09-21-tidying-and-spam.md).
 function bornKey(origin) { return `${keyNs(origin)}:born`; }
+// THE STAMP CLIMBS (stamp-climb:keel, at David's word, 15 December 2026; bsp-mcp
+// proposals/2026-12-15-the-stamp-climbs.md): one hash per block, beside it and
+// never in it — position address → the sundial address at the second of the last
+// write at or beneath it ("2026433166.956"). A write stamps the position it lands
+// at and, in the same command, every position above it up to the root ("0"), so a
+// watcher glances at the top, goes down only where a stamp moved, and follows one
+// write's stamp down to where it stops: that is the position written, and what
+// stands beneath it is what changed. Light, never what: the hash names when and
+// where, the block says what. Keys are the canonical floor-anchored addresses the
+// walker prints, so they hold still when a root append supernests the block.
+function stampsKey(origin, name) { return `${keyNs(origin)}:stamps:${name}`; }
 // And the weight the index lists beside each name (`bytes`): block name →
 // "<stored size>|<the touched stamp it was weighed under>|<the day it was
 // weighed>". A block's size changes only when it is written, and every write
@@ -313,6 +324,27 @@ function formatAddress(digits, floor) {
   const right = d.slice(floor);
   while (left.length > 1 && left[0] === '0') left = left.slice(1);
   return left.join('') + '.' + right.join('');
+}
+
+// The canonical address of a walk, as the walker prints a ladder: the integer part
+// is the walk right-padded with zeros to the floor (1268 is node 1→2→6→8 at floor 4,
+// 1200 its grandparent), the rest after one decimal point; a trailing zero is the
+// node's own underscore and names the node itself; the root is "0". Leading zeros
+// drop, so an address holds still when a supernest raises the floor (1268.4 at
+// floor 4 is 01268.4 at floor 5).
+function canonOf(digits, floor) {
+  const d = digits.map(String);
+  while (d.length && d[d.length - 1] === '0') d.pop();
+  if (!d.length) return '0';
+  const strip = (a) => { let x = a.slice(); while (x.length > 1 && x[0] === '0') x = x.slice(1); return x.join(''); };
+  if (d.length <= floor) return strip(d.concat(Array(floor - d.length).fill('0')));
+  return strip(d.slice(0, floor)) + '.' + d.slice(floor).join('');
+}
+// The climb: the written position and every position above it, to the root.
+function climbOf(digits, floor) {
+  const d = (digits || []).map(String), out = [];
+  for (let k = d.length; k >= 0; k--) { const a = canonOf(d.slice(0, k), floor); if (!out.includes(a)) out.push(a); }
+  return out;
 }
 
 // Lock-key derivation. Empty spindle (or a spindle addressing the underscore
@@ -516,7 +548,7 @@ async function loadBlock(origin, name) {
 // `born` is the caller's knowledge, never a lookup here: each creation path has
 // already loaded the block and found nothing, so it says so and the birth is
 // stamped beside the touch — one extra field on births, nothing on any other write.
-async function saveBlock(origin, name, block, born = false) {
+async function saveBlock(origin, name, block, born = false, at = null) {
   // Floor invariant backstop (sunstone:1.51): a block is never persisted floor-0.
   // Every creation path seeds `_` (handleStandardWrite, sed, grain) and whole-block
   // writes are gated, so this only trips on a future regression — self-heal + log
@@ -538,11 +570,21 @@ async function saveBlock(origin, name, block, born = false) {
   // write takes — position write, append, whole-block, sed, grain — so the
   // stamp is physics, not client courtesy: every door is covered, none is
   // asked. Best-effort by design: a write must never fail on its own stamp.
+  const when = new Date();
   try {
-    const iso = new Date().toISOString();
+    const iso = when.toISOString();
     await redis.hset(touchedKey(origin), { [name]: iso });
     if (born) await redis.hset(bornKey(origin), { [name]: iso });
   } catch { /* the write stands; the stamp is refinement */ }
+  // THE STAMP CLIMBS: `at` is the walk (or walks) the write landed at, from the
+  // caller that knows it; a write that names none (a whole block, a settle, a
+  // letter, a buffer cleared) stamps the root alone, which says the block moved
+  // and that it is to be read whole. One command, every field in one HSET.
+  try {
+    const stamp = momentToAddress(when, 3), floor = floorDepth(block), fields = {};
+    for (const walk of (Array.isArray(at) && at.length ? at : [[]])) for (const a of climbOf(walk, floor)) fields[a] = stamp;
+    await redis.hset(stampsKey(origin, name), fields);
+  } catch { /* the write stands; the climb is refinement, as the touch is */ }
 }
 
 // THE DOOR KEEPS THE LAST COPY. An accumulator's root latch also governs its
@@ -1200,7 +1242,9 @@ async function handleSedRegister(origin, collective, body) {
   }
   writeAt(block, position, positionContent);
   hashes[position] = hashSed(passphrase, collective, position);
-  await saveBlock(origin, blockName, block, born);
+  let seatWalk = null;
+  try { seatWalk = [parseSpindle(String(position), floorDepth(block)).digits]; } catch { /* the root alone */ }
+  await saveBlock(origin, blockName, block, born, seatWalk);
   await saveHashes(origin, blockName, hashes);
   return {
     status: 200,
@@ -2123,7 +2167,7 @@ async function handleAppendAtSpindle(origin, blockName, spindle, content, secret
     }
     const r = appendAtNode(existing, digits, entry);
     if (r.missing || r.leaf || r.full) return { ...r, floor: fl, digits };
-    await saveBlock(origin, blockName, existing);
+    await saveBlock(origin, blockName, existing, false, [digits.concat(String(r.slot).split(''))]);
     return { ...r, floor: fl, digits };
   });
   if (!locked) {
@@ -2329,7 +2373,7 @@ async function handleStandardWrite(origin, blockName, body) {
       const r = appendWithSupernest(blockName, origin, existing, entry);
       let block = r.block;
       if (blockName === 'presence') block = sweepStalePresence(block);
-      await saveBlock(origin, blockName, block, existing == null);
+      await saveBlock(origin, blockName, block, existing == null, [String(r.slot).split('')]);
       return { ...r, born: existing == null };
     });
     if (!locked) {
@@ -2549,7 +2593,7 @@ async function handleStandardWrite(origin, blockName, body) {
     // An unlatched whole-block replace is a wipe-and-rewrite by another name
     // (the comment at the grain gate above says so): the door keeps the prior.
     if (!spindle && existing != null && stored === undefined) await keepLastCopy(origin, blockName, existing, hashes, new Date());
-    await saveBlock(origin, blockName, block, existing == null);
+    await saveBlock(origin, blockName, block, existing == null, spindle ? [digits] : null);
   } else if (block == null) {
     // No content and no existing block — nothing to do unless we're locking.
     block = {};
@@ -2712,6 +2756,57 @@ export default async function handler(req, res) {
       return res.status(404).json({ error: `block "${blockName}" not found`, code: 'not_found' });
     }
     const spindle = spindleParam(req.query);
+    // ?stamps — THE STAMP CLIMBS, read (stampsKey): when each position of the block
+    // last changed, and every position above it, as the sundial address at the
+    // second. Additive, as ?pscale is: a GET without it is served as before, and an
+    // ordinary read pays nothing for the stamps. ?spindle= keeps that position's
+    // ladder and what lies beneath it; ?since=<a full-width sundial address, or an
+    // ISO time> keeps only what moved after it. `stamp` is this moment at the
+    // second, to be passed back as since at the next look.
+    if (req.query && 'stamps' in req.query) {
+      const floor = floorDepth(block);
+      const one = (v) => (Array.isArray(v) ? v[0] : v);
+      let since = one(req.query.since);
+      since = since == null || since === '' ? '' : String(since).trim();
+      if (since && /^\d{4}-\d{2}-\d{2}T/.test(since)) {
+        const t = new Date(since);
+        if (isNaN(t)) return res.status(400).json({ error: `?since=${since} is not a time`, code: 'invalid_since' });
+        since = momentToAddress(t, 3);
+      } else if (since && !/^\d{10}(\.\d{1,3})?$/.test(since)) {
+        return res.status(400).json({ error: `?since=${since} is neither a full-width sundial address (2026433166, or 2026433166.956 to the second) nor an ISO time`, code: 'invalid_since' });
+      }
+      let all = {};
+      try { all = (await redis.hgetall(stampsKey(origin, blockName))) || {}; } catch { all = {}; }
+      let keep = Object.entries(all).filter(([, t]) => typeof t === 'string' || typeof t === 'number').map(([a, t]) => [a, String(t)]);
+      if (spindle) {
+        let here;
+        try { here = parseSpindle(String(spindle).replace(/\*$/, ''), floor).digits.map(String); } catch (e) {
+          if (e instanceof InvalidAddressError) return res.status(400).json({ error: e.message, code: 'invalid_address' });
+          throw e;
+        }
+        while (here.length && here[here.length - 1] === '0') here.pop();
+        const ladder = new Set(climbOf(here, floor));
+        const beneath = (a) => {
+          let d;
+          try { d = parseSpindle(a, floor).digits.map(String); } catch { return false; }
+          while (d.length && d[d.length - 1] === '0') d.pop();
+          return d.length > here.length && here.every((x, i) => d[i] === x);
+        };
+        keep = keep.filter(([a]) => ladder.has(a) || beneath(a));
+      }
+      if (since) keep = keep.filter(([, t]) => t > since);
+      keep.sort((x, y) => (parseFloat(x[0]) - parseFloat(y[0])) || x[0].localeCompare(y[0]));
+      return res.status(200).json({
+        _: `When each position of ${blockName} last changed, and every position above it: the sundial address at the second of the newest write at or beneath it. A write stamps the position it lands at and every position up to the root (0) in the same act, all with one stamp, so follow a stamp down while a child carries the same one; where it stops is the position written, and what stands there is what changed. A position with no stamp has not been written since stamps began. Light, never what: read the block for what.${spindle ? ` Kept: the ladder of ${spindle} and what lies beneath it.` : ''}${since ? ` Kept: what moved after ${since}.` : ''} Pass stamp back as since at your next look.`,
+        block: blockName,
+        floor,
+        ...(spindle ? { spindle: String(spindle) } : {}),
+        ...(since ? { since } : {}),
+        stamps: Object.fromEntries(keep),
+        stamp: momentToAddress(servedAt, 3),
+        now: renderNow(servedAt)
+      });
+    }
     // Wire-level canonical resolution: when ?pscale= is present, the beach
     // returns a shape-resolved canonical bsp() result instead of raw JSON
     // for the client to walk. Backward-compatible: GET without ?pscale=
@@ -2907,6 +3002,7 @@ export default async function handler(req, res) {
     await redis.del(legacyLocksKey(blockName));
     try { await redis.hdel(touchedKey(origin), blockName); } catch { /* wiped regardless */ }
     try { await redis.hdel(bornKey(origin), blockName); } catch { /* wiped regardless */ }
+    try { await redis.del(stampsKey(origin, blockName)); } catch { /* wiped regardless */ }
     return res.status(200).json({ ok: true, wiped: blockName });
   }
 
