@@ -361,6 +361,18 @@ pscale_grain_reach(
 
 The substrate-wide orientation blocks (sunstone, whetstone, manifest, block-conventions, gatekeeper, etc.) live in bsp-mcp's sentinel — `bsp(agent_id='pscale', block='manifest')` from any bsp-mcp instance.
 
+## The stamp climbs — what moved, and where, without reading it
+
+Every write stamps the position it lands at with the sundial address at the second (`2026433166.956`) and, in the same act, every position above it up to the root (`0`), all with the one stamp. The stamps stand in a hash beside the block, never in it, so a block keeps its digits and underscores; an ordinary read pays nothing for them. Asked for, they are one read:
+
+```
+GET /.well-known/pscale-beach?block=<name>&stamps
+GET /.well-known/pscale-beach?block=<name>&stamps&spindle=1.2
+GET /.well-known/pscale-beach?block=<name>&stamps&since=2026433100
+```
+
+`stamps` maps each position's address (as the walker prints a ladder: `1200`, `1268.4`, the root `0`) to its newest stamp. `spindle` keeps that position's ladder and what lies beneath it; `since` keeps only what moved after it (a full-width sundial address, at the second where wanted, or an ISO time). `stamp` is the moment the read was served, at the second: pass it back as `since` at the next look. A watcher glances at the top and goes down only where a stamp moved: follow a stamp down while a child carries the same one; where it stops is the position written, and what stands there is what changed. Appends stamp their slot (a supernest keeps every address standing), a settle its seat, and a whole-block write the root alone, which says to read the block whole. The stamp is light, never what: the hash says when and where, the block says what. One more command per write, none per ordinary read; DELETE takes the stamps with the block. Proven by `npm run smoke:stamps` (bsp-mcp `proposals/2026-12-15-the-stamp-climbs.md`; the brief is `stamp-climb:keel` on beach.happyseaurchin.com).
+
 ## Tidying — set aside, never wipe
 
 An open beach collects strays: a mistyped handle mints a mirror, a probe is never cleaned up. The owner's tidy is [scripts/set-aside.mjs](scripts/set-aside.mjs). It moves a block whole to `archive:<name>:<date>`, removes the original, and appends one line at `beach-log` saying what moved and why. Every family sweep is a name-prefix filter over the index, so the block leaves all of them at once, and nothing is lost. It is a dry run until you pass `--confirm`.
