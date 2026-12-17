@@ -1,7 +1,7 @@
 import { Redis } from '@upstash/redis';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { hasFloor, defaultIdentity, repairFloor, appendWithSupernest, appendAtNode, owedSummaries } from './floor.js';
-import { NOW_HEADER, nowHeader, renderNow, momentToAddress } from '../lib/temporal.js';
+import { NOW_HEADER, nowHeader, renderNow, momentToAddress, voiceAddress } from '../lib/temporal.js';
 import { refuseKeyInPayload } from '../lib/key-guard.js';
 
 // ── Pscale Beach v2 — URL surface, sibling blocks ──
@@ -345,6 +345,58 @@ function climbOf(digits, floor) {
   const d = (digits || []).map(String), out = [];
   for (let k = d.length; k >= 0; k--) { const a = canonOf(d.slice(0, k), floor); if (!out.includes(a)) out.push(a); }
   return out;
+}
+
+// THE RUNG OF ABSENCE (stamp-climb:keel 1.111; keel at pool:weft 1275, at David's word, 15 December 2026).
+// A read that carries the watcher's last stamp is made at the rung where it and the newest stamp kept
+// first differ: the beat after a few minutes, the day after a day, the week after a week. The digit
+// that differs names the rung, and the newest stamp cut there is the period to read, so a watcher reads
+// at that rung and goes down only where a stamp moved. No arithmetic: two stamps, one digit.
+const RUNGS = ['millennium', 'century', 'decade', 'year', 'season', 'month', 'week', 'day', 'gathering', 'beat', 'minute', 'breath', 'second'];
+function absenceOf(since, newest) {
+  const wide = (t) => { const [w, f = ''] = String(t).split('.'); return w + f.padEnd(3, '0'); };
+  const a = wide(since), b = wide(newest);
+  let k = 0;
+  while (k < 13 && a[k] === b[k]) k++;
+  if (k >= 13 || b <= a) return null;
+  const at = k < 10 ? b.slice(0, k + 1).padEnd(10, '0') : `${b.slice(0, 10)}.${b.slice(10, k + 1)}`;
+  let voicing = null;
+  try { if (k < 10) voicing = voiceAddress(at); } catch { /* a period the clock cannot voice is named by its digits alone */ }
+  return { rung: RUNGS[k], pscale: 9 - k, at, ...(voicing ? { voicing } : {}) };
+}
+
+// WHAT STANDS NEAR A MISS (keel at pool:weft 1288, at David's 'Poke weft yes', 16 December 2026). A name that
+// is no block may still be a family, its law at function:<name> and its spine at spine:<name>, or a part of
+// other blocks' names, as stack:convo:birch-kelp holds convo:birch-kelp. Looked for on a miss alone, in one
+// KEYS with the name as its pattern, and nothing kept; a name carrying a pattern's own characters is not.
+// The 404 stays a 404 and its body stays JSON (protocol 2.5): `near` is an added field a reader may ignore.
+async function nearOf(origin, name) {
+  if (!name || /[*?[\]\\]/.test(name)) return null;
+  const prefix = `${keyNs(origin)}:block:`;
+  let names;
+  try { names = (await redis.keys(`${prefix}*${name}*`)).map((k) => k.slice(prefix.length)); } catch { return null; }
+  const want = name.split(':');
+  const holds = (n) => {
+    const seg = n.split(':');
+    for (let i = 0; i + want.length <= seg.length; i++) if (want.every((w, j) => seg[i + j] === w)) return true;
+    return false;
+  };
+  const found = names.filter((n) => n !== name && holds(n));
+  const near = {};
+  if (found.includes(`function:${name}`)) near.law = `function:${name}`;
+  if (found.includes(`spine:${name}`)) near.spine = `spine:${name}`;
+  const holders = found.filter((n) => n !== near.law && n !== near.spine).sort((x, y) => x.length - y.length || x.localeCompare(y));
+  if (holders.length) near.holders = holders.slice(0, 9);
+  if (holders.length > 9) near.more = holders.length - 9;
+  return Object.keys(near).length ? near : null;
+}
+function missSaying(name, near) {
+  let said = `block "${name}" not found`;
+  if (!near) return said;
+  if (near.law) said += ` — "${name}" is a family: its law stands at ${near.law}, and the law's root names where the family's lines stand${near.spine ? `; its spine is ${near.spine}` : ''}`;
+  else if (near.spine) said += ` — "${name}" is a family: its spine stands at ${near.spine}`;
+  if (near.holders) said += ` — blocks holding the name: ${near.holders.join(', ')}${near.more ? `, and ${near.more} more` : ''}`;
+  return said;
 }
 
 // Lock-key derivation. Empty spindle (or a spindle addressing the underscore
@@ -2753,7 +2805,9 @@ export default async function handler(req, res) {
     }
     const block = await loadBlock(origin, blockName);
     if (block == null) {
-      return res.status(404).json({ error: `block "${blockName}" not found`, code: 'not_found' });
+      // A stranger at a members' beach is told nothing of what else stands there (the gate above).
+      const near = gate.on && !gate.member ? null : await nearOf(origin, blockName);
+      return res.status(404).json({ error: missSaying(blockName, near), code: 'not_found', ...(near ? { near } : {}) });
     }
     const spindle = spindleParam(req.query);
     // ?stamps — THE STAMP CLIMBS, read (stampsKey): when each position of the block
@@ -2796,12 +2850,15 @@ export default async function handler(req, res) {
       }
       if (since) keep = keep.filter(([, t]) => t > since);
       keep.sort((x, y) => (parseFloat(x[0]) - parseFloat(y[0])) || x[0].localeCompare(y[0]));
+      const newest = keep.reduce((m, [, t]) => (t > m ? t : m), '');
+      const absence = since && newest ? absenceOf(since, newest) : null;
       return res.status(200).json({
-        _: `When each position of ${blockName} last changed, and every position above it: the sundial address at the second of the newest write at or beneath it. A write stamps the position it lands at and every position up to the root (0) in the same act, all with one stamp, so follow a stamp down while a child carries the same one; where it stops is the position written, and what stands there is what changed. A position with no stamp has not been written since stamps began. Light, never what: read the block for what.${spindle ? ` Kept: the ladder of ${spindle} and what lies beneath it.` : ''}${since ? ` Kept: what moved after ${since}.` : ''} Pass stamp back as since at your next look.`,
+        _: `When each position of ${blockName} last changed, and every position above it: the sundial address at the second of the newest write at or beneath it. A write stamps the position it lands at and every position up to the root (0) in the same act, all with one stamp, so follow a stamp down while a child carries the same one; where it stops is the position written, and what stands there is what changed. A position with no stamp has not been written since stamps began. Light, never what: read the block for what.${spindle ? ` Kept: the ladder of ${spindle} and what lies beneath it.` : ''}${since ? ` Kept: what moved after ${since}.` : ''}${since ? (absence ? ` The newest of it came at the ${absence.rung} rung (${absence.at}${absence.voicing ? `, ${absence.voicing}` : ''}): read there, at the rung of your absence, and go down only where a stamp moved.` : ` Nothing moved after ${since}.`) : ''} Pass stamp back as since at your next look.`,
         block: blockName,
         floor,
         ...(spindle ? { spindle: String(spindle) } : {}),
         ...(since ? { since } : {}),
+        ...(absence ? { absence } : {}),
         stamps: Object.fromEntries(keep),
         stamp: momentToAddress(servedAt, 3),
         now: renderNow(servedAt)
