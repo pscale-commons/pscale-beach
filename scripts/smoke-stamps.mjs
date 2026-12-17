@@ -103,6 +103,19 @@ ok(/^\d{10}\.\d{3}$/.test(read.stamp) && read.stamp === momentToAddress(new Real
 ok(read.floor === 1 && read.block === 'street' && read.spindle === '1' && read.since === t1, 'the read names what it kept', JSON.stringify(read));
 ok(typeof read._ === 'string' && /follow a stamp down/.test(read._) && read.now && read.now.address, 'the read says how to follow a stamp, and carries now', read._);
 
+section('A READ CARRYING THE WATCHER’S LAST STAMP IS MADE AT THE RUNG OF ITS ABSENCE (stamp-climb:keel 1.111)');
+let ab = await stamps('street', { since: t1 });
+eq('away since the first write, the newest change came the next day: the day', ab.absence, { rung: 'day', pscale: 2, at: '2026433200', voicing: 'Wednesday 16 December 2026' });
+ok(/at the day rung \(2026433200, Wednesday 16 December 2026\): read there, at the rung of your absence/.test(ab._), 'the read says where to read and why', ab._);
+eq('away since the second write, the same day', (await stamps('street', { since: t2 })).absence?.rung, 'day');
+ab = await stamps('street', { since: '2026433245.127' });
+eq('away a moment, within the same beat: a finer rung, the period cut there', [ab.absence?.rung, ab.absence?.pscale, ab.absence?.at], ['breath', -2, '2026433245.17']);
+ok(ab.absence && !('voicing' in ab.absence), 'a rung finer than the beat is named by its digits alone', JSON.stringify(ab.absence));
+ab = await stamps('street', { since: t3 });
+ok(!('absence' in ab) && /Nothing moved after/.test(ab._), 'nothing moved: no rung to read at, and the read says so', JSON.stringify(ab));
+ab = await stamps('street');
+ok(!('absence' in ab), 'a read carrying no stamp names no rung', JSON.stringify(ab));
+
 section('THE BLOCK ITSELF IS UNTOUCHED');
 r = await call('GET', null, { block: 'street' });
 eq('a GET without ?stamps serves the block as before, digits and underscores only', r.body, { _: 'a street of seats', 1: { _: 'house one', 1: 'a room with a lawnmower' }, 2: { _: 'house two', 1: 'a garden' } });
