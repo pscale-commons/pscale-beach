@@ -93,16 +93,24 @@
     var p = (h || '').split('|').map(function (x) { return x.trim(); });
     if (p.length === 3 && /^\d{10}$/.test(p[1]) && !isNaN(Date.parse(p[0]))) clock = { iso: p[0], address: p[1], at: Date.now() };
   }
-  /* every slot of a room's liquid, however deep the beach has nested it */
+  /* every slot of a room's liquid, however deep the beach has nested it, at the address the beach reads it by. A
+   * room's tenth slot supernests the liquid ({_: the old root, 1: the new slot}), raising its floor, and the beach
+   * reads an address against the floor: at floor 2 the old slot 5 is '05', written '5', and the new slot 1 is
+   * '10' — written '1' it is read as '01', the old slot 1, another player's (21 Dec 2026, lane peloton.1: before
+   * this, two players of a room past nine read one address, wrote over each other's slot and appended again,
+   * their liquid filling with copies of slots nobody kept) */
   function slots(block) {
-    var found = [];
+    var found = [], floor = 1;
+    for (var n = block; n && typeof n === 'object' && n._ && typeof n._ === 'object'; n = n._) floor++;
     (function walk(node, path) {
       if (!node || typeof node !== 'object') return;
       Object.keys(node).forEach(function (k) {
         if (!/^[1-9]$/.test(k) && k !== '_') return;
         var s = node[k], at = path + (k === '_' ? '0' : k);
-        if (s && typeof s === 'object' && typeof s['1'] === 'string' && typeof s['3'] === 'string') found.push({ slot: at.replace(/^0+/, ''), entry: s });
-        else if (s && typeof s === 'object') walk(s, at);
+        if (s && typeof s === 'object' && typeof s['1'] === 'string' && typeof s['3'] === 'string') {
+          var d = at; while (d.length < floor) d += '0';   // right-padded to the floor, leading zeros dropped
+          found.push({ slot: d.replace(/^0+(?=\d)/, ''), entry: s });
+        } else if (s && typeof s === 'object') walk(s, at);
       });
     })(block, '');
     return found;
@@ -160,11 +168,36 @@
    * base64url of { id, name, out: { <peer id>: [{ s, m }] }, seen: { <peer id>: last s taken } }: a message
    * to a peer waits in out until their slot's seen says they took it; a message to the room is sent to every
    * peer standing. A blank slot (no 7) is a player gone. */
+  /* A SLOT THE BEACH TAKES, AND A ROOM THAT READS LIGHT (21 Dec 2026, lane peloton.1, at David's 'Test more seats.
+   * What's the max?' and 'Go ahead with adding repo to fix this issue'). Measured in rigs over real WebRTC: every
+   * message waiting for a peer stood in the slot whole, a game's states relayed before a pair was joined directly
+   * (sixteen a second, each one) up to sixty a peer, and a relayed ping and its answer every six seconds a pair for
+   * as long as the room stood; so with twelve players a slot came to 29 KB and the room read 2 to 3 MB a second
+   * from the beach, and with sixteen a slot passed 64 KB, past a beach's cap on an unlatched write
+   * (cap_write_bytes, 65,536 at happyseaurchin's), which refused it, and that player's introductions never went.
+   * Now: a message sent unreliably (a state, a ping, its answer) waits as its latest alone (`latest`), the states
+   * dropped once the pair is joined directly (`direct`); a pair joined directly measures the wire once a minute;
+   * and the mailbox written carries what fits in ROOM bytes, the oldest first and every peer's in order, the rest
+   * waiting on the page until what went before is taken — and where a beach's cap is smaller, its refusal names
+   * it and the mailbox fits it from then on. */
+  var ROOM = 45000;   // the mailbox's bytes before base64: 60,000 written, within a 65,536 cap with the slot's own lines
+  function bytes(s) { return unescape(encodeURIComponent(s)).length; }
   function BeachWire(self, liquidName, deliver) {
     var w = this;
     w.kind = 'beach';
-    var slot = '', first = '', seq = 0, out = {}, seen = {}, known = {}, timer = 0, flushTimer = 0, heart = 0, dirty = false, stopped = false, writing = null;
-    function blob() { return b64(JSON.stringify({ v: 1, id: self.id, name: self.name, out: out, seen: seen })); }
+    var slot = '', first = '', seq = 0, out = {}, seen = {}, known = {}, latest = {}, room = ROOM, timer = 0, flushTimer = 0, heart = 0, dirty = false, stopped = false, writing = null;
+    function blob() {
+      var all = [];
+      Object.keys(out).forEach(function (id) { out[id].forEach(function (x) { all.push({ id: id, x: x }); }); });
+      all.sort(function (a, b) { return a.x.s - b.x.s; });
+      var put = {}, used = bytes(JSON.stringify({ v: 1, id: self.id, name: self.name, out: {}, seen: seen }));
+      for (var i = 0; i < all.length; i++) {
+        var n = bytes(JSON.stringify(all[i].x)) + all[i].id.length + 6;
+        if (used + n > room) break;   // the rest waits, so no peer's messages are ever written out of their order
+        used += n; (put[all[i].id] = put[all[i].id] || []).push(all[i].x);
+      }
+      return b64(JSON.stringify({ v: 1, id: self.id, name: self.name, out: put, seen: seen }));
+    }
     function line() {
       var others = Object.keys(known).map(function (k) { return known[k].name; }).filter(Boolean);
       return self.name + ' is in the room' + (others.length ? ', reaching ' + others.slice(0, 6).join(', ') : '') + ' — the room plug, button/room.js';
@@ -187,6 +220,11 @@
         writing = null;
         if (r.ok && !slot && r.slot != null) slot = String(r.slot);
         if (!r.ok && slot && r.status === 404) { slot = ''; return write(blank); }
+        if (!r.ok && !blank && r.code === 'cap_write_bytes') {   // a beach whose cap is smaller: the mailbox fits it from now on
+          var cap = /may be (\d+) at most/.exec(r.error || ''), was = room;
+          room = Math.max(2000, Math.floor(((cap ? +cap[1] : room) - 2000) * 3 / 4));
+          if (room < was) return write(blank);
+        }
         return r;
       }, function (e) { writing = null; throw e; });
     }
@@ -214,7 +252,7 @@
           if (moved) { seen[m.id] = last; dirty = true; }
         });
         Object.keys(known).forEach(function (id) {
-          if (!live[id] && t - known[id].at > POLL_FAST * 2) { var k = known[id]; delete known[id]; delete out[id]; delete seen[id]; deliver({ from: id, name: k.name, to: self.id, kind: 'bye', body: null, t: t, wire: true }); }
+          if (!live[id] && t - known[id].at > POLL_FAST * 2) { var k = known[id]; delete known[id]; delete out[id]; delete seen[id]; delete latest[id]; deliver({ from: id, name: k.name, to: self.id, kind: 'bye', body: null, t: t, wire: true }); }
         });
         if (mine) slot = mine;
         else if (lost && !writing) { slot = ''; dirty = true; }   // taken: an append finds me a slot of my own again
@@ -249,10 +287,25 @@
         return w;
       });
     };
-    w.send = function (to, msg) {
-      var ids = to === '*' ? Object.keys(known) : [to];
-      ids.forEach(function (id) { (out[id] = out[id] || []).push({ s: ++seq, m: msg }); if (out[id].length > 60) out[id] = out[id].slice(-60); });
+    w.send = function (to, msg, op) {
+      var ids = to === '*' ? Object.keys(known) : [to], key = op && op.latest;
+      ids.forEach(function (id) {
+        var q = out[id] = out[id] || [], was = key && latest[id] && latest[id][key];
+        if (was) for (var i = q.length - 1; i >= 0; i--) if (q[i].s === was) { q.splice(i, 1); break; }   // only the latest waits
+        var s = ++seq; q.push({ s: s, m: msg });
+        if (key) (latest[id] = latest[id] || {})[key] = s;
+        if (q.length > 60) out[id] = q.slice(-60);
+      });
       if (ids.length) flush();
+    };
+    /* a pair joined directly: the states waiting for it go (their channel carries the next), the rest stays until taken */
+    w.direct = function (id) {
+      var keys = latest[id], q = out[id]; if (!keys || !q) return;
+      var drop = {};
+      Object.keys(keys).forEach(function (k) { if (/^relay:/.test(k)) { drop[keys[k]] = 1; delete keys[k]; } });
+      out[id] = q.filter(function (x) { return !drop[x.s]; });
+      if (!out[id].length) delete out[id];
+      flush();
     };
     w.stop = function () {
       stopped = true; clearTimeout(timer); clearTimeout(flushTimer); clearInterval(heart);
@@ -406,7 +459,7 @@
     var name = ch.label === 'state' ? 'state' : 'events';
     p[name] = ch;
     // a player already gone says nothing more: their channels closing after the goodbye is no news
-    ch.onopen = function () { if (peers[p.id] !== p) return; p.open[name] = true; if (p.open.events && !p.direct) { p.direct = true; p.status = 'direct'; emit('direct', view(p)); ping(p, true); } };
+    ch.onopen = function () { if (peers[p.id] !== p) return; p.open[name] = true; if (p.open.events && !p.direct) { p.direct = true; p.status = 'direct'; if (wire && wire.direct) wire.direct(p.id); emit('direct', view(p)); ping(p, true); } };
     ch.onclose = function () { p.open[name] = false; if (peers[p.id] !== p) return; if (name === 'events' && p.direct) { p.direct = false; p.status = 'relayed'; emit('direct', view(p)); } };
     ch.onmessage = function (ev) {
       var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
@@ -455,7 +508,7 @@
     p.seen = Date.now();
     if (m.kind === 'ping') {
       var reply = envelope(p.id, 'pong', { t: m.body.t, via: m.body.via, mine: { direct: p.ping.direct, relayed: p.ping.relayed } });
-      if (m.body.via === 'direct' && p.events && p.events.readyState === 'open') p.events.send(JSON.stringify(reply)); else wire.send(p.id, reply);
+      if (m.body.via === 'direct' && p.events && p.events.readyState === 'open') p.events.send(JSON.stringify(reply)); else wire.send(p.id, reply, { latest: 'pong' });
       return;
     }
     if (m.kind === 'pong') {
@@ -494,7 +547,8 @@
   function ping(p, both) {
     if (!self) return;
     if (p.events && p.events.readyState === 'open') { try { p.events.send(JSON.stringify(envelope(p.id, 'ping', { t: Date.now(), via: 'direct' }))); } catch (e) {} }
-    if (both || !lastRelayed[p.id] || Date.now() - lastRelayed[p.id] >= wire.pingEvery) { lastRelayed[p.id] = Date.now(); wire.send(p.id, envelope(p.id, 'ping', { t: Date.now(), via: 'relayed' })); }
+    var every = p.direct ? wire.pingEvery * 10 : wire.pingEvery;   // a pair joined directly measures the wire a tenth as often (once a minute on the liquid)
+    if (both || !lastRelayed[p.id] || Date.now() - lastRelayed[p.id] >= every) { lastRelayed[p.id] = Date.now(); wire.send(p.id, envelope(p.id, 'ping', { t: Date.now(), via: 'relayed' }), { latest: 'ping' }); }
   }
   function pingAll(both) {
     var t = Date.now();
@@ -514,7 +568,7 @@
       var ch = op.reliable === false ? (p.state && p.state.readyState === 'open' ? p.state : null) : null;
       if (!ch && p.events && p.events.readyState === 'open') ch = p.events;
       if (ch) { try { ch.send(JSON.stringify(envelope(id, 'data', { k: kind, b: body }))); via = via === 'relayed' ? 'mixed' : 'direct'; return; } catch (e) {} }
-      wire.send(id, envelope(id, 'relay', { k: kind, b: body })); via = via === 'direct' ? 'mixed' : 'relayed';
+      wire.send(id, envelope(id, 'relay', { k: kind, b: body }), op.reliable === false ? { latest: 'relay:' + kind } : null); via = via === 'direct' ? 'mixed' : 'relayed';
     });
     return via;
   }
