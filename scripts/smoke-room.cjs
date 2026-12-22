@@ -49,8 +49,15 @@ function seed() {
   BLOCKS['pool:wire'] = { _: 'The room of wire.' };
   log.length = 0;
 }
+// an address read as the beach's handler reads it (parseSpindle): padded with zeros on the left to the block's floor,
+// which a root supernest raises a rung, a zero walking to '_', trailing zeros naming the node itself
+const floorOf = (tree) => { let f = 1; for (let n = tree; n && typeof n === 'object' && n._ && typeof n._ === 'object'; n = n._) f++; return f; };
 function setAt(tree, spindle, value) {
-  const s = String(spindle), p = (s.indexOf('.') < 0 ? s.replace(/0+$/, '') : s.replace('.', '')).split('').map((d) => (d === '0' ? '_' : d));
+  const s = String(spindle), f = floorOf(tree), [L, R] = s.indexOf('.') < 0 ? [s, ''] : s.split('.');
+  let d = L.split(''); if (f > 1 && d.length < f) d = Array(f - d.length).fill('0').concat(d);
+  d = d.concat(R.split('').filter(Boolean));
+  while (d.length > 1 && d[d.length - 1] === '0') d.pop();
+  const p = d.map((x) => (x === '0' ? '_' : x));
   let n = tree;
   p.slice(0, -1).forEach((d) => { if (typeof n[d] === 'string') n[d] = { _: n[d] }; else if (!n[d] || typeof n[d] !== 'object') n[d] = {}; n = n[d]; });
   n[p[p.length - 1]] = value;
@@ -61,9 +68,14 @@ function shapeOk(v) {
   if (typeof v !== 'object') return true;
   return Object.keys(v).every((k) => (k === '_' || /^[1-9]$/.test(k)) && shapeOk(v[k]));
 }
-function append(block, entry) {
-  for (let i = 1; i <= 9; i++) if (!(String(i) in block)) { block[String(i)] = entry; return String(i); }
-  throw new Error('the mock liquid is full');
+// a root append takes the first free digit; the ladder full, the block supernests ({_: the old root}) and the slot is
+// answered at its address against the raised floor (the first after one supernest is 10), as the beach answers it
+function append(name, entry) {
+  let block = BLOCKS[name];
+  for (let i = 1; i <= 9; i++) if (!(String(i) in block)) { block[String(i)] = entry; return String(i) + '0'.repeat(floorOf(block) - 1); }
+  BLOCKS[name] = block = { _: block };
+  block['1'] = entry;
+  return '1' + '0'.repeat(floorOf(block) - 1);
 }
 let delay = 0;   // the beach's own slowness, when a test wants it
 const muted = new Set();   // players whose writes the beach refuses, when a test wants the wire quiet
@@ -93,7 +105,7 @@ function beach(req, res) {
       if (!BLOCKS[name]) BLOCKS[name] = { _: `Liquid pre-commit buffer for ${name}` };
       const entry = body.content && typeof body.content === 'object' ? { ...body.content } : body.content;
       if (entry && typeof entry === 'object' && typeof entry['3'] !== 'string') entry['3'] = beachNow();
-      try { return say(200, { ok: true, slot: append(BLOCKS[name], entry) }); } catch (e) { return say(409, { error: e.message }); }
+      return say(200, { ok: true, slot: append(name, entry) });
     }
     if (!BLOCKS[name]) { if (body.spindle) return say(404, { error: 'not found', code: 'not_found' }); BLOCKS[name] = body.content; return say(200, { ok: true, born: true }); }
     if (LOCKS[name] && body.secret !== LOCKS[name]) return say(403, { error: 'secret does not match', code: 'lock_required' });
@@ -158,6 +170,8 @@ function vapourServer() {
 
 const listen = (fn, port) => new Promise((ok) => { const s = http.createServer(fn); s.listen(port, () => ok(s)); });
 const slotsOf = (block) => Object.keys(block || {}).filter((k) => /^[1-9]$/.test(k)).map((k) => block[k]);
+// every slot however deep a supernest has put it, with the path it stands at
+const everySlot = (block) => { const out = []; (function walk(n, at) { Object.keys(n || {}).forEach((k) => { const v = n[k]; if (!v || typeof v !== 'object' || !/^[1-9_]$/.test(k)) return; if (typeof v['1'] === 'string' && typeof v['3'] === 'string') out.push({ at: at + k, e: v }); else walk(v, at + k); }); })(block, ''); return out; };
 const slotNamed = (name) => slotsOf(BLOCKS['liquid:pool:wire']).filter((e) => e['1'] === name).pop();
 
 (async () => {
@@ -361,6 +375,22 @@ const slotNamed = (name) => slotsOf(BLOCKS['liquid:pool:wire']).filter((e) => e[
   const met = await until(async () => { const a = await peerNamed(ed, 'flo'); return a && a.direct ? a : null; }, 15000);
   check('…the next, told the same, is seated beside ed while that room has space, and they meet', beside === 'pool:cap:2' && !!met, { beside, met });
 
+  // a room past nine: nine players' slots already in the liquid, two more arrive, the tenth slot supernests it, and each
+  // keeps the slot the beach gave it (before 21 Dec 2026 the plug read its own slot at floor 1, wrote over the first
+  // player's and appended again, the liquid filling with copies)
+  const mailbox = (id, name) => Buffer.from(JSON.stringify({ v: 1, id, name, out: {}, seen: {} })).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  BLOCKS['liquid:pool:nine'] = { _: 'Liquid pre-commit buffer for liquid:pool:nine' };
+  for (let i = 1; i <= 9; i++) BLOCKS['liquid:pool:nine'][String(i)] = { _: 'p' + i + ' is in the room', 1: 'p' + i, 2: 'pool:nine', 3: beachNow(), 6: beachNow(), 7: mailbox('zzzzzzzzz' + i, 'p' + i) };
+  const nineBefore = JSON.stringify(BLOCKS['liquid:pool:nine']);
+  const fresh = setInterval(() => everySlot(BLOCKS['liquid:pool:nine']).forEach((x) => { if (/^p\d$/.test(x.e['1'])) x.e['3'] = beachNow(); }), 4000);
+  const oz = await open('oz', 'nine', true), pip = await open('pip', 'nine', true);
+  const ninePair = await until(async () => { const a = await peerNamed(oz, 'pip'), b = await peerNamed(pip, 'oz'); return a && b && a.direct && b.direct ? [a, b] : null; }, 20000);
+  await sleep(4000);
+  clearInterval(fresh);
+  const nine = everySlot(BLOCKS['liquid:pool:nine']), seeded = nine.filter((x) => /^p\d$/.test(x.e['1']));
+  check('a room past nine: two arriving where nine slots stand supernest its liquid, and meet directly', !!ninePair && floorOf(BLOCKS['liquid:pool:nine']) === 2, { floor: floorOf(BLOCKS['liquid:pool:nine']), slots: nine.map((x) => x.at + ':' + x.e['1']) });
+  check('…each keeps the one slot the beach gave it, and none of the nine is written over', nine.filter((x) => x.e['1'] === 'oz').length === 1 && nine.filter((x) => x.e['1'] === 'pip').length === 1 && seeded.length === 9 && seeded.every((x) => /^_?\d$/.test(x.at) && JSON.parse(Buffer.from(x.e['7'].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString()).id === 'zzzzzzzzz' + x.e['1'].slice(1)), { slots: nine.map((x) => x.at + ':' + x.e['1']), nineBefore: nineBefore.length });
+
   const guest = await context.newPage();
   guest.on('pageerror', (e) => errors.push('guest: ' + e.message));
   const guestUrl = `http://localhost:${SITE}/button/ping.html?room=wire&auto=1&beach=${encodeURIComponent('http://127.0.0.1:' + BEACH)}&engine=${encodeURIComponent('http://localhost:' + SITE + '/__test/gw.js')}`;
@@ -369,7 +399,7 @@ const slotNamed = (name) => slotsOf(BLOCKS['liquid:pool:wire']).filter((e) => e[
   await guest.reload();
   const g2 = await until(async () => { const s = await guest.evaluate(() => pingPage.state()); return s.joined && s.joined.ok ? s.joined.name : null; }, 8000);
   check('a guest with no name keeps one from visit to visit: a reload is the same guest', /^guest-\d{4}$/.test(g1 || '') && g1 === g2, { g1, g2 });
-  await Promise.all([fay1, fay2, others, hal, ivy, jon, kit, lee, mo, ned, cy, di, ed, flo, guest].map((p) => p.close().catch(() => {})));
+  await Promise.all([fay1, fay2, others, hal, ivy, jon, kit, lee, mo, ned, cy, di, ed, flo, oz, pip, guest].map((p) => p.close().catch(() => {})));
 
   check('no page threw', errors.length === 0, errors);
   await browser.close();
