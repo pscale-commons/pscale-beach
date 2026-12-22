@@ -2449,9 +2449,17 @@ async function handleStandardWrite(origin, blockName, body) {
       return { status: 400, body: { error: shapeErr, code: 'invalid_shape' } };
     }
   }
-  // Sibling blocks that don't exist yet are created on first write — the
-  // handler is permissive about block creation. Blocks start from {} unless
-  // content is a whole-block payload.
+  // ONE WRITER AT A TIME PER BLOCK (22 Dec 2026, lane peloton.1). A write reads
+  // the block, sets its position and saves the block whole, so two writes to the
+  // same block in the same moment each saved what they had read and the later
+  // erased the earlier: on the beach, eight players writing their own slots of a
+  // room's liquid at once got eight 200s and kept one or two of the eight, and a
+  // room of twelve or twenty never stood up whole. From here to the end of this
+  // function the block is held under the lock appends take (withAppendLock), so a
+  // write and an append to one block take their turns and nothing answered ok is
+  // lost; past the lock's wait a write answers 503 write_contention, and the
+  // writer tries again. (The body keeps its old indentation so its history reads.)
+  const locked = await withAppendLock(origin, blockName, async () => {
   const existing = await loadBlock(origin, blockName);
   let block = existing;
   if (block == null) {
@@ -2695,6 +2703,9 @@ async function handleStandardWrite(origin, blockName, body) {
   // mistyped handle mints a block, and the hand that minted it is the one best
   // placed to notice and undo it.
   return { status: 200, body: { ok: true, ...(content !== undefined && existing == null ? { born: true } : {}) } };
+  });
+  if (!locked) return { status: 503, body: { error: 'write contention — retry', code: 'write_contention' } };
+  return locked.done;
 }
 
 // ── HTTP entry ──

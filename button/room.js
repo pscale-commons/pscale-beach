@@ -185,7 +185,7 @@
   function BeachWire(self, liquidName, deliver) {
     var w = this;
     w.kind = 'beach';
-    var slot = '', first = '', seq = 0, out = {}, seen = {}, known = {}, latest = {}, room = ROOM, timer = 0, flushTimer = 0, heart = 0, dirty = false, stopped = false, writing = null;
+    var slot = '', first = '', seq = 0, out = {}, seen = {}, known = {}, latest = {}, room = ROOM, timer = 0, flushTimer = 0, heart = 0, dirty = false, stopped = false, writing = null, wrote = '', wroteAt = 0;
     function blob() {
       var all = [];
       Object.keys(out).forEach(function (id) { out[id].forEach(function (x) { all.push({ id: id, x: x }); }); });
@@ -207,7 +207,13 @@
       if (!blank) { if (first) e['6'] = first; e['7'] = blob(); }
       return e;
     }
-    function write(blank) {
+    /* A WRITE THE BEACH KEEPS (22 Dec 2026, lane peloton.1): a beach that is busy with the room's block answers 503
+     * (write_contention, append_contention: its lock on the block held past its wait), and that write is tried again a
+     * little later, up to six times, the page's later writes waiting behind it (before, a newcomer whose slot was
+     * refused so never entered the room); and a read begun after this page's last write that finds the slot without
+     * it, the write lost, writes it again */
+    function write(blank, tries) {
+      tries = tries || 0;
       /* once stopped, nothing but the goodbye is written: a write that was waiting on one still on its way would
        * otherwise go out beside the blank, land after it, and stand the leaver back in the room */
       if (stopped && !blank) return Promise.resolve({ ok: true });
@@ -219,7 +225,12 @@
       return writing = (slot ? post({ block: liquidName, spindle: slot, content: e }) : post({ block: liquidName, append: true, content: e })).then(function (r) {
         writing = null;
         if (r.ok && !slot && r.slot != null) slot = String(r.slot);
+        if (r.ok && !blank) { wrote = e['3']; wroteAt = Date.now(); }
         if (!r.ok && slot && r.status === 404) { slot = ''; return write(blank); }
+        if (!r.ok && r.status >= 500 && tries < 6) {   // the beach asks again: again, after a while that grows
+          var wait = new Promise(function (ok) { setTimeout(ok, 150 + Math.floor(Math.random() * 300) * (tries + 1)); });
+          return writing = wait.then(function () { writing = null; return write(blank, tries + 1); });
+        }
         if (!r.ok && !blank && r.code === 'cap_write_bytes') {   // a beach whose cap is smaller: the mailbox fits it from now on
           var cap = /may be (\d+) at most/.exec(r.error || ''), was = room;
           room = Math.max(2000, Math.floor(((cap ? +cap[1] : room) - 2000) * 3 / 4));
@@ -230,12 +241,13 @@
     }
     function poll() {
       if (stopped) return Promise.resolve();
+      var asked = Date.now();
       return read(liquidName).then(function (block) {
-        var t = now().getTime(), live = {}, mine = '', lost = false;
+        var t = now().getTime(), live = {}, mine = '', mineAt = '', lost = false;
         slots(block || {}).forEach(function (x) {
           var e = x.entry, m = null;
           if (typeof e['7'] === 'string') { try { m = JSON.parse(unb64(e['7'])); } catch (err) { m = null; } }
-          if (m && m.id === self.id) { mine = x.slot; return; }   // my own slot, known by my id and never by my name
+          if (m && m.id === self.id) { mine = x.slot; mineAt = e['3']; return; }   // my own slot, known by my id and never by my name
           if (slot && x.slot === slot) lost = true;              // another player now writes the slot I held
           if (!m || typeof m.id !== 'string') return;
           var age = t - Date.parse(e['3']);
@@ -256,6 +268,8 @@
         });
         if (mine) slot = mine;
         else if (lost && !writing) { slot = ''; dirty = true; }   // taken: an append finds me a slot of my own again
+        // my last write, read after it was kept, not there (the beach lost it, or another write took its place): again
+        if (wrote && !writing && !stopped && asked > wroteAt && (mine ? mineAt !== wrote : slot && !lost)) dirty = true;
         if (dirty) flush();
       }).catch(function () {});
     }

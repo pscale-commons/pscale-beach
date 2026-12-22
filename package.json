@@ -45,7 +45,8 @@
     "smoke:index-check": "node scripts/smoke-index-check.mjs",
     "smoke:letterbox": "node scripts/smoke-letterbox.mjs",
     "smoke:stamps": "node scripts/smoke-stamps.mjs",
-    "smoke:near": "node scripts/smoke-near.mjs"
+    "smoke:near": "node scripts/smoke-near.mjs",
+    "smoke:race": "node scripts/smoke-race.mjs"
   },
   "dependencies": {
     "@upstash/redis": "^1.34.0"
