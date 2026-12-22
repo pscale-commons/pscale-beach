@@ -210,8 +210,9 @@
     /* A WRITE THE BEACH KEEPS (22 Dec 2026, lane peloton.1): a beach that is busy with the room's block answers 503
      * (write_contention, append_contention: its lock on the block held past its wait), and that write is tried again a
      * little later, up to six times, the page's later writes waiting behind it (before, a newcomer whose slot was
-     * refused so never entered the room); and a read begun after this page's last write that finds the slot without
-     * it, the write lost, writes it again */
+     * refused so never entered the room); a room's appends past the beach's cap for the minute answer 429 and are tried
+     * again after a wait that reaches the next minute; and a read begun after this page's last write that finds the slot
+     * without it, the write lost, writes it again */
     function write(blank, tries) {
       tries = tries || 0;
       /* once stopped, nothing but the goodbye is written: a write that was waiting on one still on its way would
@@ -227,8 +228,9 @@
         if (r.ok && !slot && r.slot != null) slot = String(r.slot);
         if (r.ok && !blank) { wrote = e['3']; wroteAt = Date.now(); }
         if (!r.ok && slot && r.status === 404) { slot = ''; return write(blank); }
-        if (!r.ok && r.status >= 500 && tries < 6) {   // the beach asks again: again, after a while that grows
-          var wait = new Promise(function (ok) { setTimeout(ok, 150 + Math.floor(Math.random() * 300) * (tries + 1)); });
+        if (!r.ok && (r.status >= 500 || r.status === 429) && tries < 6) {   // the beach asks again: again, after a while that grows
+          // (429: a room's appends past the beach's cap for the minute, cap_appends_per_minute, so a wait that reaches the next)
+          var wait = new Promise(function (ok) { setTimeout(ok, r.status === 429 ? 4000 + Math.floor(Math.random() * 4000) * (tries + 1) : 150 + Math.floor(Math.random() * 300) * (tries + 1)); });
           return writing = wait.then(function () { writing = null; return write(blank, tries + 1); });
         }
         if (!r.ok && !blank && r.code === 'cap_write_bytes') {   // a beach whose cap is smaller: the mailbox fits it from now on
