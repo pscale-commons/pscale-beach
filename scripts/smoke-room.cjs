@@ -81,6 +81,7 @@ let delay = 0;   // the beach's own slowness, when a test wants it
 const muted = new Set();   // players whose writes the beach refuses, when a test wants the wire quiet
 const slow = new Set();    // players whose writes, all but a goodbye, the beach answers late, when a test wants one on its way
 const busy = new Map();    // players whose next writes the beach answers 503 write_contention, so many times, when a test wants it busy
+const full = new Map();    // players whose next appends the beach answers 429 cap_appends, so many times, when a test wants a room's minute full
 function beach(req, res) {
   res.setHeader('access-control-allow-origin', '*');
   res.setHeader('access-control-allow-methods', 'GET, POST, DELETE, OPTIONS');
@@ -103,6 +104,7 @@ function beach(req, res) {
     if (!shapeOk(body.content)) return say(400, { error: 'shape', code: 'shape' });
     if (body.content && typeof body.content === 'object' && muted.has(body.content['1'])) return say(503, { error: 'refused for the test', code: 'unavailable' });
     if (body.content && typeof body.content === 'object' && busy.get(body.content['1']) > 0) { busy.set(body.content['1'], busy.get(body.content['1']) - 1); return say(503, { error: 'write contention — retry', code: 'write_contention' }); }
+    if (body.append && body.content && typeof body.content === 'object' && full.get(body.content['1']) > 0) { full.set(body.content['1'], full.get(body.content['1']) - 1); return say(429, { error: `"${name}" has taken its fill for this minute — try again in a moment (cap_appends_per_minute)`, code: 'cap_appends' }); }
     if (body.append) {
       if (!BLOCKS[name]) BLOCKS[name] = { _: `Liquid pre-commit buffer for ${name}` };
       const entry = body.content && typeof body.content === 'object' ? { ...body.content } : body.content;
@@ -401,6 +403,11 @@ const slotNamed = (name) => slotsOf(BLOCKS['liquid:pool:wire']).filter((e) => e[
   const rex = await open('rex', 'busy', true);
   const rexIn = await until(async () => { const a = await peerNamed(qi, 'rex'), b = await peerNamed(rex, 'qi'); return a && b && a.direct && b.direct ? [a, b] : null; }, 20000);
   check('a beach that asks again: rex\'s first three writes answered 503 write_contention, he tries again, takes a slot and meets qi', busy.get('rex') === 0 && !!rexIn && slotsAt('pool:busy').some((e) => e['1'] === 'rex' && typeof e['7'] === 'string'), { left: busy.get('rex'), rexIn, slots: slotsAt('pool:busy').map((e) => e['1']) });
+  // a room's appends full for the minute: sal's slot append answered 429 cap_appends once; she waits it out and enters
+  full.set('sal', 1);
+  const sal = await open('sal', 'busy', true);
+  const salIn = await until(async () => { const a = await peerNamed(qi, 'sal'), b = await peerNamed(sal, 'qi'); return a && b && a.direct && b.direct ? [a, b] : null; }, 30000);
+  check('a room full for the minute: sal\'s slot append answered 429 cap_appends, she waits for the next minute\'s room, takes a slot and meets qi', full.get('sal') === 0 && !!salIn, { left: full.get('sal'), salIn });
 
   const guest = await context.newPage();
   guest.on('pageerror', (e) => errors.push('guest: ' + e.message));
@@ -410,7 +417,7 @@ const slotNamed = (name) => slotsOf(BLOCKS['liquid:pool:wire']).filter((e) => e[
   await guest.reload();
   const g2 = await until(async () => { const s = await guest.evaluate(() => pingPage.state()); return s.joined && s.joined.ok ? s.joined.name : null; }, 8000);
   check('a guest with no name keeps one from visit to visit: a reload is the same guest', /^guest-\d{4}$/.test(g1 || '') && g1 === g2, { g1, g2 });
-  await Promise.all([fay1, fay2, others, hal, ivy, jon, kit, lee, mo, ned, cy, di, ed, flo, oz, pip, qi, rex, guest].map((p) => p.close().catch(() => {})));
+  await Promise.all([fay1, fay2, others, hal, ivy, jon, kit, lee, mo, ned, cy, di, ed, flo, oz, pip, qi, rex, sal, guest].map((p) => p.close().catch(() => {})));
 
   check('no page threw', errors.length === 0, errors);
   await browser.close();
