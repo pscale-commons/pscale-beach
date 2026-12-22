@@ -80,6 +80,7 @@ function append(name, entry) {
 let delay = 0;   // the beach's own slowness, when a test wants it
 const muted = new Set();   // players whose writes the beach refuses, when a test wants the wire quiet
 const slow = new Set();    // players whose writes, all but a goodbye, the beach answers late, when a test wants one on its way
+const busy = new Map();    // players whose next writes the beach answers 503 write_contention, so many times, when a test wants it busy
 function beach(req, res) {
   res.setHeader('access-control-allow-origin', '*');
   res.setHeader('access-control-allow-methods', 'GET, POST, DELETE, OPTIONS');
@@ -101,6 +102,7 @@ function beach(req, res) {
     if (req.method === 'GET') { const b = BLOCKS[name]; return b ? say(200, b) : say(404, { error: `block "${name}" not found`, code: 'not_found' }); }
     if (!shapeOk(body.content)) return say(400, { error: 'shape', code: 'shape' });
     if (body.content && typeof body.content === 'object' && muted.has(body.content['1'])) return say(503, { error: 'refused for the test', code: 'unavailable' });
+    if (body.content && typeof body.content === 'object' && busy.get(body.content['1']) > 0) { busy.set(body.content['1'], busy.get(body.content['1']) - 1); return say(503, { error: 'write contention — retry', code: 'write_contention' }); }
     if (body.append) {
       if (!BLOCKS[name]) BLOCKS[name] = { _: `Liquid pre-commit buffer for ${name}` };
       const entry = body.content && typeof body.content === 'object' ? { ...body.content } : body.content;
@@ -391,6 +393,15 @@ const slotNamed = (name) => slotsOf(BLOCKS['liquid:pool:wire']).filter((e) => e[
   check('a room past nine: two arriving where nine slots stand supernest its liquid, and meet directly', !!ninePair && floorOf(BLOCKS['liquid:pool:nine']) === 2, { floor: floorOf(BLOCKS['liquid:pool:nine']), slots: nine.map((x) => x.at + ':' + x.e['1']) });
   check('…each keeps the one slot the beach gave it, and none of the nine is written over', nine.filter((x) => x.e['1'] === 'oz').length === 1 && nine.filter((x) => x.e['1'] === 'pip').length === 1 && seeded.length === 9 && seeded.every((x) => /^_?\d$/.test(x.at) && JSON.parse(Buffer.from(x.e['7'].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString()).id === 'zzzzzzzzz' + x.e['1'].slice(1)), { slots: nine.map((x) => x.at + ':' + x.e['1']), nineBefore: nineBefore.length });
 
+  // a beach that asks again: rex's first three writes, his slot's very first among them, answered 503 write_contention;
+  // he tries again a little later and enters (before 22 Dec 2026 a newcomer so answered never entered the room)
+  const qi = await open('qi', 'busy', true);
+  await until(() => (slotsAt('pool:busy').filter((e) => e['1'] === 'qi' && typeof e['7'] === 'string').length ? 1 : 0), 8000);
+  busy.set('rex', 3);
+  const rex = await open('rex', 'busy', true);
+  const rexIn = await until(async () => { const a = await peerNamed(qi, 'rex'), b = await peerNamed(rex, 'qi'); return a && b && a.direct && b.direct ? [a, b] : null; }, 20000);
+  check('a beach that asks again: rex\'s first three writes answered 503 write_contention, he tries again, takes a slot and meets qi', busy.get('rex') === 0 && !!rexIn && slotsAt('pool:busy').some((e) => e['1'] === 'rex' && typeof e['7'] === 'string'), { left: busy.get('rex'), rexIn, slots: slotsAt('pool:busy').map((e) => e['1']) });
+
   const guest = await context.newPage();
   guest.on('pageerror', (e) => errors.push('guest: ' + e.message));
   const guestUrl = `http://localhost:${SITE}/button/ping.html?room=wire&auto=1&beach=${encodeURIComponent('http://127.0.0.1:' + BEACH)}&engine=${encodeURIComponent('http://localhost:' + SITE + '/__test/gw.js')}`;
@@ -399,7 +410,7 @@ const slotNamed = (name) => slotsOf(BLOCKS['liquid:pool:wire']).filter((e) => e[
   await guest.reload();
   const g2 = await until(async () => { const s = await guest.evaluate(() => pingPage.state()); return s.joined && s.joined.ok ? s.joined.name : null; }, 8000);
   check('a guest with no name keeps one from visit to visit: a reload is the same guest', /^guest-\d{4}$/.test(g1 || '') && g1 === g2, { g1, g2 });
-  await Promise.all([fay1, fay2, others, hal, ivy, jon, kit, lee, mo, ned, cy, di, ed, flo, oz, pip, guest].map((p) => p.close().catch(() => {})));
+  await Promise.all([fay1, fay2, others, hal, ivy, jon, kit, lee, mo, ned, cy, di, ed, flo, oz, pip, qi, rex, guest].map((p) => p.close().catch(() => {})));
 
   check('no page threw', errors.length === 0, errors);
   await browser.close();
