@@ -82,6 +82,7 @@ const muted = new Set();   // players whose writes the beach refuses, when a tes
 const slow = new Set();    // players whose writes, all but a goodbye, the beach answers late, when a test wants one on its way
 const busy = new Map();    // players whose next writes the beach answers 503 write_contention, so many times, when a test wants it busy
 const full = new Map();    // players whose next appends the beach answers 429 cap_appends, so many times, when a test wants a room's minute full
+const blind = new Map();   // rooms whose next reads the beach answers 502 with nothing said, so many times, when a test wants a first look to fail
 function beach(req, res) {
   res.setHeader('access-control-allow-origin', '*');
   res.setHeader('access-control-allow-methods', 'GET, POST, DELETE, OPTIONS');
@@ -100,6 +101,7 @@ function beach(req, res) {
     const say = (status, d) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(d)); };
     log.push({ method: req.method, block: name, body });
     if (req.method === 'GET' && !name) return say(200, { blocks: Object.keys(BLOCKS), now: NOW });
+    if (req.method === 'GET' && blind.get(name) > 0) { blind.set(name, blind.get(name) - 1); res.writeHead(502); return res.end(); }
     if (req.method === 'GET') { const b = BLOCKS[name]; return b ? say(200, b) : say(404, { error: `block "${name}" not found`, code: 'not_found' }); }
     if (!shapeOk(body.content)) return say(400, { error: 'shape', code: 'shape' });
     if (body.content && typeof body.content === 'object' && muted.has(body.content['1'])) return say(503, { error: 'refused for the test', code: 'unavailable' });
@@ -409,6 +411,16 @@ const slotNamed = (name) => slotsOf(BLOCKS['liquid:pool:wire']).filter((e) => e[
   const salIn = await until(async () => { const a = await peerNamed(qi, 'sal'), b = await peerNamed(sal, 'qi'); return a && b && a.direct && b.direct ? [a, b] : null; }, 30000);
   check('a room full for the minute: sal\'s slot append answered 429 cap_appends, she waits for the next minute\'s room, takes a slot and meets qi', full.get('sal') === 0 && !!salIn, { left: full.get('sal'), salIn });
 
+  // a first look that fails: the room's first two reads answered 502 with nothing said, as a beach's edge busy with
+  // twenty newcomers can; tam tries again a little later, enters and meets uma (before 23 Dec 2026 a newcomer whose
+  // first read of the room failed was left out of it, nothing on the screen saying so)
+  blind.set('liquid:pool:blind', 2);
+  const tam = await open('tam', 'blind', true);
+  const tamIn = await until(() => (slotsAt('pool:blind').filter((e) => e['1'] === 'tam' && typeof e['7'] === 'string').length ? 1 : 0), 15000);
+  const uma = await open('uma', 'blind', true);
+  const umaMet = await until(async () => { const a = await peerNamed(tam, 'uma'), b = await peerNamed(uma, 'tam'); return a && b && a.direct && b.direct ? [a, b] : null; }, 20000);
+  check('a first look that fails: the room\'s first two reads answered 502, tam tries again, takes a slot and meets uma', blind.get('liquid:pool:blind') === 0 && !!tamIn && !!umaMet, { left: blind.get('liquid:pool:blind'), tamIn, umaMet });
+
   const guest = await context.newPage();
   guest.on('pageerror', (e) => errors.push('guest: ' + e.message));
   const guestUrl = `http://localhost:${SITE}/button/ping.html?room=wire&auto=1&beach=${encodeURIComponent('http://127.0.0.1:' + BEACH)}&engine=${encodeURIComponent('http://localhost:' + SITE + '/__test/gw.js')}`;
@@ -417,7 +429,7 @@ const slotNamed = (name) => slotsOf(BLOCKS['liquid:pool:wire']).filter((e) => e[
   await guest.reload();
   const g2 = await until(async () => { const s = await guest.evaluate(() => pingPage.state()); return s.joined && s.joined.ok ? s.joined.name : null; }, 8000);
   check('a guest with no name keeps one from visit to visit: a reload is the same guest', /^guest-\d{4}$/.test(g1 || '') && g1 === g2, { g1, g2 });
-  await Promise.all([fay1, fay2, others, hal, ivy, jon, kit, lee, mo, ned, cy, di, ed, flo, oz, pip, qi, rex, sal, guest].map((p) => p.close().catch(() => {})));
+  await Promise.all([fay1, fay2, others, hal, ivy, jon, kit, lee, mo, ned, cy, di, ed, flo, oz, pip, qi, rex, sal, tam, uma, guest].map((p) => p.close().catch(() => {})));
 
   check('no page threw', errors.length === 0, errors);
   await browser.close();
