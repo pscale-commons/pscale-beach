@@ -120,7 +120,7 @@
     return fetch(BEACH + '?block=' + encodeURIComponent(block), { cache: 'no-store', headers: { Accept: 'application/json' } }).then(function (r) {
       stamp(r);
       if (r.status === 404) return null;
-      if (!r.ok) throw new Error('the beach answered ' + r.status);
+      if (!r.ok) { var e = new Error('the beach answered ' + r.status); e.status = r.status; throw e; }
       return r.json();
     });
   }
@@ -239,7 +239,11 @@
           if (room < was) return write(blank);
         }
         return r;
-      }, function (e) { writing = null; throw e; });
+      }, function (e) {   // no answer at all (the network or the beach's edge dropped it): again, as a 5xx is
+        writing = null;
+        if (stopped || tries >= 6) throw e;
+        return writing = new Promise(function (ok) { setTimeout(ok, 150 + Math.floor(Math.random() * 300) * (tries + 1)); }).then(function () { writing = null; return write(blank, tries + 1); });
+      });
     }
     function poll() {
       if (stopped) return Promise.resolve();
@@ -285,8 +289,20 @@
       poll().then(function () { if (!stopped) timer = setTimeout(loop, w.fast ? POLL_FAST : POLL_SLOW); });
     }
     w.fast = true; w.pingEvery = 6000;
+    /* THE FIRST LOOK, TRIED AGAIN (23 Dec 2026, lane octopus-carry.1): the room's first read, refused (a 5xx, a 429) or
+     * not answered at all, is tried again a little later, up to six times, as a write the beach asks again for is, and
+     * so is a write that had no answer. Before, a newcomer whose first look at the room failed never entered it, and
+     * nothing on the screen said so: twenty Peloton phones joining the live beach at once once left one out, and in a
+     * rig a phone whose first reads of the room were answered 502 stayed out while the others played on */
+    function readAgain(block, tries) {
+      tries = tries || 0;
+      return read(block).catch(function (e) {
+        if (stopped || tries >= 6 || (e && e.status && e.status < 500 && e.status !== 429)) throw e;
+        return new Promise(function (ok) { setTimeout(ok, 250 + Math.floor(Math.random() * 500) * (tries + 1)); }).then(function () { return readAgain(block, tries + 1); });
+      });
+    }
     w.start = function () {
-      return read(liquidName).then(function (block) {
+      return readAgain(liquidName).then(function (block) {
         /* a slot is free when it is blank (its player left) or silent twice over (its player is gone): take one,
          * my own name's first, else the longest silent, and append only where none is free */
         var t = now().getTime(), free = slots(block || {}).filter(function (x) {
