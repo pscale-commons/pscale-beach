@@ -1499,7 +1499,7 @@ const unb64u = (t) => Buffer.from(String(t), 'base64url').toString('utf8');
 function gateSign(kind, handle, exp) {
   return createHmac('sha256', GATE_SECRET).update(`${kind}|${handle}|${exp}`).digest('base64url');
 }
-// An invite minted for a name carries it after > in the signed name: a handle never holds a >.
+// An invite minted for a name carries it after > in the signed name, so no inviter's name may hold one (THE INVITE).
 const INVITEE_RE = /^[A-Za-z0-9_][A-Za-z0-9_ -]{0,31}$/;
 function gateMint(kind, handle, ttlMs, to) {
   const exp = Date.now() + ttlMs, who = to ? `${handle}>${to}` : handle;
@@ -2925,12 +2925,16 @@ export default async function handler(req, res) {
       }
       // THE PROOF: a passport's latch proved once, no content, mints a pass.
       if (isPassport(blockName) && body.content === undefined && body.new_lock === undefined && body.append !== true && body.invite !== true && typeof body.secret === 'string' && body.secret !== '') {
-        const held = await loadHashes(origin, blockName);
+        // A pass stands for its name across every world of the deploy, so where the beach itself holds that name's
+        // passport, that one's latch proves it whichever world is asked: a passport founded in a world under a name
+        // the beach holds proves nothing there, or any member could pass as anyone by founding their name in a world.
+        let home = BASE_ORIGIN, held = await loadHashes(home, blockName);
+        if (origin !== home && Object.keys(held).length === 0) { home = origin; held = await loadHashes(home, blockName); }
         if (Object.keys(held).length === 0) return res.status(404).json({ error: `no latched passport "${blockName}" stands at ${origin}`, code: 'not_found' });
-        const capped = await wrongKeysRefusal(origin, blockName);
+        const capped = await wrongKeysRefusal(home, blockName);
         if (capped) return res.status(capped.status).json(capped.body);
-        if (passportKeyAmong(origin, blockName, held, [body.secret]) === null) {
-          await noteWrongKey(origin, blockName);
+        if (passportKeyAmong(home, blockName, held, [body.secret]) === null) {
+          await noteWrongKey(home, blockName);
           return res.status(403).json({ error: 'secret does not match', code: 'lock_required' });
         }
         const handle = blockName.slice('passport:'.length);
@@ -2941,6 +2945,7 @@ export default async function handler(req, res) {
       // (body.for, a handle), it founds that name's passport and no other: a link that travels then founds nothing else.
       if (body.invite === true) {
         if (!gate.member) return res.status(401).json(membersOnly(origin));
+        if (gate.member.includes('>')) return res.status(400).json({ error: "an invitation says who it is from, and a name holding a > would read as somebody else's: invite under a name without one", code: 'invalid_shape' });
         const to = body.for === undefined ? '' : String(body.for).trim();
         if (body.for !== undefined && !INVITEE_RE.test(to)) return res.status(400).json({ error: 'for names who the invite is for: a handle, up to 32 letters, digits, spaces, - or _', code: 'invalid_shape' });
         const { token, expires } = gateMint('i', gate.member, INVITE_TTL_MS, to);

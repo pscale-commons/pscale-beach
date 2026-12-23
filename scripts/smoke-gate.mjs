@@ -201,6 +201,16 @@ try {
   r = await g('POST', `${W}?block=passport:ada`, { invite: true }, bearer(ada));
   const roaming = r.body?.invite || '';
   ok((await g('POST', `/w/annex${W}?block=passport:wren`, { spindle: '', content: { _: 'WREN' }, new_lock: 'W1' }, bearer(roaming))).status === 200, 'an invite founds a passport in a world of the deploy…');
+  // a pass stands across every world of the deploy, so whose passport earns one matters
+  ok((await g('POST', `/w/annex${W}?block=passport:wren`, { secret: 'W1' })).body?.handle === 'wren', '…a name only that world holds is proved there');
+  ok((await g('POST', `/w/annex${W}?block=passport:keeper`, { spindle: '', content: { _: 'NOT THE KEEPER' }, new_lock: 'A1' }, bearer(ada))).status === 200, "a member founds the keeper's name in a world…");
+  r = await g('POST', `/w/annex${W}?block=passport:keeper`, { secret: 'A1' });
+  ok(r.status === 403 && !r.body?.pass, "…and it proves nothing there: the beach's own passport is the one that proves a name it holds", r.body);
+  ok((await g('POST', `/w/annex${W}?block=passport:keeper`, { secret: 'K1' })).body?.handle === 'keeper', '…with its own key, in any world');
+  const arrowed = `${W}?block=${encodeURIComponent('passport:keeper>wren')}`;
+  await g('POST', arrowed, { spindle: '', content: { _: 'ADA AGAIN' }, new_lock: 'A3' }, bearer(ada));
+  r = await g('POST', `${W}?block=passport:ada`, { invite: true }, bearer((await g('POST', arrowed, { secret: 'A3' })).body?.pass));
+  ok(r.status === 400 && !r.body?.invite, "a name with a > in it mints no invitation, which would read as somebody else's", r.body);
   ok((await g('POST', `${W}?block=passport:wren2`, { spindle: '', content: { _: 'WREN2' }, new_lock: 'W2' }, bearer(roaming))).body?.code === 'invite_spent', "…and taken there, founds nothing at the apex: the record is the deploy's, as the token is");
   // the record lives as long as the token: one minted here by hand, as the beach mints, to run out in moments
   const soon = Date.now() + 2500;
