@@ -522,7 +522,7 @@
   function coloursFor(id) {
     if (!mayOpen(id)) return;
     readRoot('', BEACH).then(function (ix) {
-      var names = ((ix && ix.blocks) || []).map(function (b) { return typeof b === 'string' ? b : (b && b.name) || ''; }).filter(function (b) { return b.indexOf('colour:') === 0; });
+      var names = ((ix && ix.blocks) || []).map(function (b) { return typeof b === 'string' ? b : (b && b.name) || ''; }).filter(function (b) { return b.indexOf('colour:') === 0 && !/^colour:(?:couplet|convo)-/.test(b); });   // as voice.js colours() lists them
       return Promise.all(names.map(function (b) { return colourTurn(b, null).then(function (t) { return t && t.K ? { name: S.colour.name(b), block: b, turn: t.turn } : null; }, function () { return null; }); }));
     }).then(function (list) { reply(id, { ok: true, colours: list.filter(Boolean) }); }, function (e) { reply(id, { ok: false, error: e.message }); });
   }
