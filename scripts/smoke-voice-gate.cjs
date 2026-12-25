@@ -254,13 +254,15 @@ function site(req, res) {
       const half = async (h) => S.publishedOf((await (await fetch(W + '?block=passport:' + h, { headers: H })).json())['9']).x25519;
       const K = await S.group.key();
       const turn = await S.colour.turn(K, [await S.group.wrap(K, 'ada', await half('ada')), await S.group.wrap(K, 'bob', await half('bob'))]);
+      /* and the key of a private talk ada is in (happyseaurchin.com/convo), which no list of her colours names */
+      await fetch(W, { method: 'POST', headers: H, body: JSON.stringify({ block: 'colour:convo-dawn-fox', content: { _: 'the key of a private talk', '1': turn }, new_lock: 'K1' }) });
       const w = await fetch(W, { method: 'POST', headers: H, body: JSON.stringify({ block: 'colour:salt', content: { _: 'colour:salt — a readership: SALT’s members’ words; a line sealed in this colour opens for each holder of a copy below', '1': turn }, new_lock: 'K1' }) });
       return { status: w.status, copies: S.group.copies(turn['1']).map((c) => c._), half: typeof turn['2'] === 'string' };
     }, `${beachAt(GATED)}${W}`);
     check('colour:salt founded by the keeper, latched whole: turn 1 with copies for ada and bob and the public half for letters', r.status === 200 && r.copies.join() === 'ada,bob' && r.half, r);
     check('the colour is latched whole: a write to it without the keeper’s key is refused', (await g('POST', `${W}?block=colour:salt`, { spindle: '2', content: 'x' }, bearer2(await voice(`beachVoice.pass()`)))).status === 403);
     r = await voice(`beachVoice.colours({ name: 'ada' })`);
-    check('ada holds the colour: her word opens her copy in its current turn', Array.isArray(r) && r.length === 1 && r[0].name === 'salt' && r[0].block === 'colour:salt' && r[0].turn === '1', r);
+    check('ada holds the colour: her word opens her copy in its current turn, and the key of a talk she is in is not listed among her colours', ((await g('GET', `${W}?block=colour:convo-dawn-fox`, null, bearer2(await voice(`beachVoice.pass()`)))).status === 200) && Array.isArray(r) && r.length === 1 && r[0].name === 'salt' && r[0].block === 'colour:salt' && r[0].turn === '1', r);
     check('pearl, with no copy, holds none', JSON.stringify(await pq.evaluate(`beachVoice.colours({ name: 'pearl' })`)) === '[]');
     r = await voice(`beachVoice.say({ field: 'string', at: '2026421365.121', text: 'SHARE https://example.org/salt — a line only SALT reads', name: 'ada', gray: 'colour:salt' })`);
     check('ada shares in the colour: sealed before it left, in turn 1, with no question asked', r && r.ok && r.sealed === 'colour' && r.turn === '1' && asked.length === askedBefore, r);

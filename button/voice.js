@@ -875,14 +875,16 @@
     }).catch(function () { return null; });
   }
   function grey(node) { return window.beachSeal ? window.beachSeal.grey(node) : ''; }
-  /* the colours this tab holds, each with its current turn: read fresh from the beach's index each time */
+  /* the colours this tab holds, each with its current turn: read fresh from the beach's index each time. The keys a pair or a
+     private talk makes for itself (colour:couplet-…, colour:convo-…) are not looked in: there is one for every pair and every
+     talk, each opened by the page it belongs to, and none is a colour to say something in */
   function colours(op) {
     op = op || {};
     if (shown()) return through({ kind: 'colours' }).then(function (r) { return r && r.ok ? r.colours || [] : []; });
     var name = nameFor(op);
     if (!name || !wordOf(name)) return Promise.resolve([]);
     return Promise.all([seal(), index(true)]).then(function (r) {
-      var S = r[0], names = r[1].blocks.filter(function (b) { return b.indexOf('colour:') === 0; });
+      var S = r[0], names = r[1].blocks.filter(function (b) { return b.indexOf('colour:') === 0 && !/^colour:(?:couplet|convo)-/.test(b); });
       return Promise.all(names.map(function (b) {
         return colourTurn(b, null, name).then(function (t) { return t && t.K ? { name: S.colour.name(b), block: b, turn: t.turn } : null; }, function () { return null; });
       }));
