@@ -14,6 +14,7 @@ import { refuseKeyInPayload } from '../lib/key-guard.js';
 //
 //   GET  /.well-known/pscale-beach              → index of named blocks at this surface
 //   GET  /.well-known/pscale-beach?tables       → the /w/ addresses with a room written, newest room write first
+//   GET  /.well-known/pscale-beach?family=<name> → a family's part of the index: its mirrors, fold, spine, law and room
 //   GET  /.well-known/pscale-beach?block=<name>[?spindle=<addr>]
 //   POST /.well-known/pscale-beach?block=<name>
 //        body: bsp-mcp standard {spindle, content, secret?, new_lock?, gray?, confirm?}
@@ -738,6 +739,34 @@ async function listPlayedTables() {
     if (room) tables.push({ name, room, touched });
   });
   return tables.sort((a, b) => b.touched.localeCompare(a.touched));
+}
+
+// ── A family's part of the index ──
+//
+// The blocks of one family, in the index's own shape: its mirrors (<name>:<one
+// word>, never <name>:<a>:<b>), its fold (the bare <name>), and its spine:, its
+// function: and its pool:, each with when it last changed and when it first
+// arrived. What a page asks every couple of seconds to show a line as it is
+// said (happyseaurchin-home's /api/mirrors, 28 December 2026): three commands
+// and a few hundred bytes, where the whole index is every name and every stamp
+// at the surface, half a megabyte on a grown beach, read from the store and sent
+// again. Additive, as ?tables and ?stamps are: a beach that does not know the
+// question answers with its whole index, which holds the same, and a reader
+// tells the two apart by `family`.
+const FAMILY_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+async function familyIndex(origin, family) {
+  const prefix = `${keyNs(origin)}:block:`;
+  const mirrors = (await redis.keys(`${prefix}${family}:*`)).map((k) => k.slice(prefix.length)).filter((n) => n.indexOf(':', family.length + 1) < 0);
+  const stands = [family, `spine:${family}`, `function:${family}`, `pool:${family}`];
+  const asked = [...mirrors, ...stands];
+  const stampsAt = async (key) => {
+    const got = typeof redis.hmget === 'function' ? await redis.hmget(key, ...asked) : await redis.hgetall(key);
+    return Object.fromEntries(asked.filter((n) => got && got[n] != null).map((n) => [n, String(got[n])]));
+  };
+  const [touched, born] = await Promise.all([stampsAt(touchedKey(origin)), stampsAt(bornKey(origin))]);
+  // A stamp says a block stands (a wipe takes it away); one from before the stamps is asked for by its length.
+  const there = await Promise.all(stands.map(async (n) => touched[n] != null || (await redis.strlen(`${prefix}${n}`)) > 0));
+  return { names: [...mirrors, ...stands.filter((n, i) => there[i])].sort(), touched, born };
 }
 
 // Per-block stored-JSON size via pipelined STRLEN, values never transferred.
@@ -2768,6 +2797,24 @@ export default async function handler(req, res) {
         _: `Every /w/<name> address at ${origin} with a room written, newest first: its name, the room its latest voice landed in (a pool: block), and when (touched). Derived from each address's own touched map as this was served; nothing is kept for it. This says where a room was written, never what stands there: each address is its own surface at ${origin}/w/<name>/.well-known/pscale-beach, its own blocks say what it is, and its index says who stands there. The key below is still named tables; it holds these addresses, whatever stands at them.`,
         origin,
         tables,
+        now: renderNow(servedAt)
+      });
+    }
+    // ?family=<name> — a family's part of the index (familyIndex). At a members' beach a stranger
+    // is given what its keepers mark beyond, as of the index itself.
+    if (!blockName && req.query && req.query.family) {
+      const family = String(Array.isArray(req.query.family) ? req.query.family[0] : req.query.family).trim();
+      if (!FAMILY_RE.test(family)) return res.status(400).json({ error: `?family=${family.slice(0, 80)} is not a family's name: letters, digits, - and _`, code: 'invalid_shape' });
+      const got = await familyIndex(origin, family);
+      const blocks = gate.on && !gate.member ? await beyondNames(origin, got.names) : got.names;
+      const kept = (t) => Object.fromEntries(blocks.filter((n) => t[n] != null).map((n) => [n, t[n]]));
+      return res.status(200).json({
+        _: `The ${family} family's part of the index at ${origin}: its mirrors (${family}:<handle>), its fold (${family}), its spine, its law and its room, those that stand; touched is when each last changed and born when it first arrived. Ask again and fetch only what moved. The whole index is this address without ?family.`,
+        origin,
+        family,
+        blocks,
+        touched: kept(got.touched),
+        born: kept(got.born),
         now: renderNow(servedAt)
       });
     }
