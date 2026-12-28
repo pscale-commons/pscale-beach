@@ -17,6 +17,7 @@
     "smoke:subbeach": "node scripts/smoke-subbeach.mjs",
     "smoke:world-routes": "node scripts/smoke-world-routes.mjs",
     "smoke:tables": "node scripts/smoke-tables.mjs",
+    "smoke:family": "node scripts/smoke-family.mjs",
     "smoke:voicing": "node scripts/smoke-voicing.js",
     "smoke:grain-integrity": "node scripts/smoke-grain-integrity.js",
     "smoke:substrate": "node scripts/smoke-substrate-authority.mjs",
